@@ -1,16 +1,46 @@
-# Polymarket Copy Trading MVP (1 Leader → 1 Follower) — Engineering Spec
+# Polymarket Copy Trading MVP (1 Leader → 1 Follower) — Detailed Engineering Spec
 
-**Goal:** Always-on “offline” copy trading with **bounded-risk** automation, designed for parallel development.
+This document is a **single source of truth** for the MVP: **one leader per follower**, **always-on offline trading**, **bounded-risk non-custodial delegation**, and an architecture that allows **parallel development**.
 
-## Non-negotiable product rules
-- **One leader per follower relationship** (MVP).
-- **Offline trading ON**: system can trade when user device is offline.
-- **Non-custodial (bounded delegation):** servers do **not** hold the user’s master key. Server uses a **permissioned session key** whose power is limited by wallet/account policy + server-side risk rules.
-- **Event-driven & idempotent:** no duplicate orders; deterministic recovery.
+If anything here conflicts with an implementation, update this doc first.
 
 ---
 
-## Architecture overview
+## 0) Glossary (read this first)
+
+- **Leader**: the wallet address whose positions we mirror.
+- **Follower**: the user who wants to mirror the leader.
+- **Leader proxy wallet**: the on-chain wallet that actually holds positions (often a Safe/proxy).
+- **Follower proxy wallet**: same for follower; holds USDC and ERC-1155 positions.
+- **Market token / outcome token**: the ERC-1155 token representing an outcome in a market.
+- **CLOB**: central limit order book API (WS for data; REST for order placement).
+- **Session key**: a *separate* keypair authorized by the follower’s smart wallet with **strict limits** (expiry + allowlist + caps).
+- **Plan**: computed target deltas for follower (desired positions).
+- **Intent**: a concrete order request (side/size/price/tif) generated from plan.
+- **Idempotency**: processing the same event twice does not create duplicates (no double orders).
+
+---
+
+## 1) MVP promise + constraints
+
+### Product promise
+- “Turn copy trading on and it **keeps copying even if your laptop is closed**.”
+
+### Hard constraints (cannot be avoided)
+- **Offline automation requires a signer that can sign without the user present.**
+- We cannot “avoid REST entirely”: WebSockets push updates; order placement is still HTTP submit.
+- “Non-custodial” in this MVP means:
+  - server does **not** hold user’s master key / seed phrase
+  - server signs only with a **permissioned session key**
+  - worst-case damage is **bounded by enforced caps** and **revocable**
+
+### What we will copy (MVP)
+- We copy the **leader’s on-chain position changes** (portfolio mirroring), not “API trades”.
+- Only **1 leader per follower relationship**.
+
+---
+
+## 2) Architecture overview
 
 ```mermaid
 flowchart LR
@@ -20,32 +50,33 @@ flowchart LR
     C[Live Status]
   end
 
-  subgraph API["API Service - Axum"]
+  subgraph API[API Service (Axum)]
     API1[Auth + Users]
     API2[Leader Directory]
     API3[Copy Relationship API]
     API4[Settings + Risk Caps]
+    API5[Pause/Kill Switch]
   end
 
   subgraph Core[Core Trading Plane]
-    W1["Chain Watcher\nPolygon logs"]
-    E1["Portfolio Engine\nTarget positions"]
-    R1["Risk Engine\nCaps + guards"]
-    X1["Execution Engine\nPrice + order intents"]
-    M1["CLOB WS Client\nbook + fills"]
-    O1["Order Router\nidempotent submit"]
-    K1["Session Key Signer\nHSM/KMS-backed"]
-    RC1["Reconciler\ndrift + resync"]
+    W1[Chain Watcher\n(Polygon logs)]
+    PE[Portfolio Engine\n(Target positions)]
+    RE[Risk Engine\n(Caps + guards)]
+    EE[Execution Engine\n(Price + order intents)]
+    OR[Order Router\n(idempotent submit)]
+    SG[Signer\n(session-key signing)]
+    WS[CLOB WS Client\n(book + fills)]
+    RC[Reconciler\n(drift + resync)]
   end
 
   subgraph Data[Data Layer]
     PG[(Postgres)]
-    RD[("Redis\nCache + Streams")]
+    RD[(Redis\nCache + Streams)]
   end
 
   subgraph Ext[External]
     RPC[Polygon RPC WS/HTTP]
-    CLOB["Polymarket CLOB\nWS + REST"]
+    CLOB[Polymarket CLOB\nWS + REST]
   end
 
   UI --> API
@@ -56,50 +87,89 @@ flowchart LR
   W1 --> RD
   W1 --> PG
 
-  M1 <--> CLOB
-  M1 --> RD
+  WS <--> CLOB
+  WS --> RD
 
-  RD --> E1
-  PG --> E1
-  E1 --> R1
-  R1 --> X1
-  X1 --> O1
-  O1 --> K1
-  O1 --> CLOB
+  RD --> PE
+  PG --> PE
+  PE --> RE
+  RE --> EE
+  EE --> RD
+  RD --> OR
+  OR --> SG
+  OR --> CLOB
 
-  RC1 --> PG
-  RC1 --> RD
-  RC1 --> RPC
-  RC1 --> CLOB
+  RC --> PG
+  RC --> RD
+  RC --> RPC
+  RC --> CLOB
 ```
 
 ---
 
-## Module boundaries (parallelizable)
+## 3) “Offline + non-custodial” session key model (what it means concretely)
 
-### Services
-- `api` (Axum): auth, leader directory, relationship + caps CRUD, pause/resume, status
-- `chain_watcher`: Polygon log subscriber → emits `LeaderDeltaV1`
-- `portfolio_engine`: consumes deltas → emits `RebalancePlanV1`
-- `execution_engine`: consumes plans → emits `OrderIntentV1`
-- `order_router`: idempotent signer + submitter; emits `OrderSubmitResultV1`
-- `signer`: session-key signing service (HSM/KMS-backed preferred)
-- `reconciler`: periodic truth sync + drift correction; emits new plans when needed
-- `clob_ws`: market data + fills via websocket; emits `FillEventV1`
+### Core idea
+Instead of giving the server the follower’s master key, the follower’s **smart wallet** authorizes a **session key** that:
 
-### Shared crates
-- `contracts`: message contracts + JSON schema
-- `portfolio`: position math, scaling rules, drift math
-- `risk`: caps/guards
-- `clob`: WS + REST clients, retries, auth
-- `chain`: event decoding + token/market mapping
-- `signing`: typed-data builders + signer trait
+- expires automatically (e.g., 7 days)
+- can only sign operations relevant to trading (NOT arbitrary transfers)
+- is constrained by caps:
+  - max per market
+  - max total exposure
+  - max daily loss
+  - max slippage (in execution engine)
+- is revocable (user can disable it)
+
+### What must be true for this to be *actually* safe
+**At least one enforcement layer must be independent of the server.**
+
+Minimum acceptable enforcement in MVP:
+1) **Server-side enforcement** (Risk Engine)
+2) **Wallet/account enforcement** (Session Key policy)
+
+If wallet-level enforcement is not possible in v0, ship with **very low caps + very short expiry** and treat it as a temporary risk.
 
 ---
 
-## Data interfaces (Redis Streams topics)
+## 4) Module boundaries (parallelizable)
 
-Topics:
+### Services
+- `api` (Axum): leader directory, relationship/caps CRUD, status, pause/resume
+- `chain_watcher`: Polygon logs → `LeaderDeltaV1`
+- `portfolio_engine`: deltas → `RebalancePlanV1`
+- `execution_engine`: plans → `OrderIntentV1`
+- `order_router`: intents → sign → submit → status
+- `signer`: session-key signing (HSM/KMS preferred)
+- `clob_ws`: WS book + fills → cache/events
+- `reconciler`: drift correction + missed log recovery
+
+### Shared crates
+- `contracts`, `portfolio`, `risk`, `chain`, `clob`, `signing`
+
+---
+
+## 5) Detailed data flow
+
+### 5.1 Normal fast path
+1. Leader changes position (ERC-1155 transfer)
+2. Chain Watcher receives log (WS) and emits `LeaderDeltaV1`
+3. Portfolio Engine computes target follower deltas and emits `RebalancePlanV1`
+4. Execution Engine generates concrete order intents `OrderIntentV1`
+5. Order Router signs (via Signer) and submits via REST
+6. CLOB WS emits fills; router writes fills + final status
+
+### 5.2 Recovery paths
+- chain watcher reconnect → catch-up blocks → replay deltas (idempotent)
+- WS book stale → block trading for that market + alert
+- REST throttle/failure → retry with backoff; no duplicates (client_order_id unique)
+- drift accumulates → reconciler emits correction plan
+
+---
+
+## 6) Contracts + stream semantics
+
+### Redis Streams topics
 1. `leader.delta.v1`
 2. `portfolio.rebalance_plan.v1`
 3. `execution.order_intent.v1`
@@ -107,124 +177,238 @@ Topics:
 5. `execution.fill_event.v1`
 6. `system.alert.v1`
 
-### Contract: LeaderDeltaV1
+### Rules
+- Each service uses its own consumer group
+- Retries via PEL reclaim
+- After N failures → DLQ (`system.alert.v1`) + persist error in DB
+
+---
+
+## 7) Message contracts
+
+### LeaderDeltaV1
+Idempotency key: `{tx_hash}:{log_index}`
+
 ```json
 {
   "schema": "LeaderDeltaV1",
-  "leader_id": "ldr_123",
+  "leader_id": "uuid",
   "leader_proxy_wallet": "0x...",
   "block_number": 12345678,
   "tx_hash": "0x...",
   "log_index": 42,
   "deltas": [
-    {
-      "token_id": "pm_token_987",
-      "market_id": "mkt_555",
-      "outcome": "YES",
-      "amount_delta": "12.5000"
-    }
+    { "token_id":"pm_token_987", "market_id":"mkt_555", "outcome":"YES", "amount_delta":"12.5000" }
   ],
   "observed_at_ms": 1730000000000
 }
 ```
 
-### Contract: RebalancePlanV1
+### RebalancePlanV1
 ```json
 {
   "schema": "RebalancePlanV1",
-  "relationship_id": "rel_abc",
-  "leader_id": "ldr_123",
-  "follower_id": "fol_999",
+  "relationship_id": "uuid",
+  "leader_id": "uuid",
+  "follower_id": "uuid",
   "scale": "0.37",
   "targets": [
     {
-      "token_id": "pm_token_987",
-      "market_id": "mkt_555",
-      "target_position": "4.6250",
-      "current_position": "3.1000",
-      "desired_delta": "1.5250"
+      "token_id":"pm_token_987",
+      "market_id":"mkt_555",
+      "target_position":"4.6250",
+      "current_position":"3.1000",
+      "desired_delta":"1.5250"
     }
   ],
   "reason": "leader_delta",
-  "plan_id": "plan_uuid",
+  "plan_id": "uuid",
   "created_at_ms": 1730000001000
 }
 ```
 
-### Contract: OrderIntentV1
+### OrderIntentV1
 ```json
 {
-  "schema": "OrderIntentV1",
-  "plan_id": "plan_uuid",
-  "relationship_id": "rel_abc",
-  "client_order_id": "coid_uuid",
-  "market_id": "mkt_555",
-  "token_id": "pm_token_987",
-  "side": "BUY",
-  "size": "1.5000",
-  "order_type": "FAK",
-  "limit_price": "0.62",
-  "max_slippage_bps": 75,
-  "expires_at_ms": 1730000002500
+  "schema":"OrderIntentV1",
+  "plan_id":"uuid",
+  "relationship_id":"uuid",
+  "client_order_id":"uuid",
+  "market_id":"mkt_555",
+  "token_id":"pm_token_987",
+  "side":"BUY",
+  "size":"1.5000",
+  "order_type":"FAK",
+  "limit_price":"0.62",
+  "max_slippage_bps":75,
+  "expires_at_ms":1730000002500
 }
 ```
 
-### Contract: SignedOrderV1
+### SignedOrderV1
 ```json
 {
-  "schema": "SignedOrderV1",
-  "client_order_id": "coid_uuid",
-  "follower_proxy_wallet": "0x...",
+  "schema":"SignedOrderV1",
+  "client_order_id":"uuid",
+  "follower_proxy_wallet":"0x...",
   "typed_data": { "domain": {}, "types": {}, "message": {} },
-  "signature": "0x...",
-  "signing_key_id": "sesskey_777",
-  "signed_at_ms": 1730000002000
+  "signature":"0x...",
+  "signing_key_id":"uuid",
+  "signed_at_ms":1730000002000
 }
 ```
 
-### Contract: OrderSubmitResultV1
+### OrderSubmitResultV1
 ```json
 {
-  "schema": "OrderSubmitResultV1",
-  "client_order_id": "coid_uuid",
-  "status": "ACCEPTED",
-  "exchange_order_id": "pm_ord_123",
-  "submitted_at_ms": 1730000002100,
-  "error": null
+  "schema":"OrderSubmitResultV1",
+  "client_order_id":"uuid",
+  "status":"ACCEPTED",
+  "exchange_order_id":"pm_ord_123",
+  "submitted_at_ms":1730000002100,
+  "error":null
 }
 ```
 
-### Contract: FillEventV1
+### FillEventV1
 ```json
 {
-  "schema": "FillEventV1",
-  "exchange_order_id": "pm_ord_123",
-  "client_order_id": "coid_uuid",
-  "token_id": "pm_token_987",
-  "side": "BUY",
-  "filled_size": "1.2000",
-  "avg_price": "0.621",
-  "fee_paid": "0.0031",
-  "fill_time_ms": 1730000002400
+  "schema":"FillEventV1",
+  "exchange_order_id":"pm_ord_123",
+  "client_order_id":"uuid",
+  "token_id":"pm_token_987",
+  "side":"BUY",
+  "filled_size":"1.2000",
+  "avg_price":"0.621",
+  "fee_paid":"0.0031",
+  "fill_time_ms":1730000002400
 }
 ```
 
 ---
 
-# Postgres schema (DDL)
+## 8) Algorithms (clear, step-by-step)
 
-> Notes:
-> - Uses `uuid` for internal IDs.
-> - Uses `numeric` for money/size to avoid float drift.
-> - Uses **idempotency constraints** so workers can retry safely.
+### 8.1 Proportional scaling (Portfolio Engine)
+Inputs:
+- follower allocation USDC: `A_f`
+- leader reference bankroll USDC: `A_l_ref` (config or estimate)
+- leader position `P_l[i]` (token units)
+- follower position `P_f[i]`
 
-## Extensions
+Compute:
+- `scale = A_f / max(A_l_ref, epsilon)`
+- `target_position[i] = scale * P_l[i]`
+- `desired_delta[i] = target_position[i] - P_f[i]`
+
+Clamp:
+- if `desired_delta[i] < -P_f[i]` then set to `-P_f[i]` (never sell more than you have)
+
+Drop:
+- if `abs(desired_delta[i]) < min_trade_size` ignore it.
+
+### 8.2 Delta → OrderIntent (Execution Engine)
+For each token:
+- if delta > 0: BUY size=delta
+- if delta < 0: SELL size=abs(delta)
+
+Price:
+- BUY: start at best_ask; apply slippage: `limit = best_ask * (1 + bps/10000)`
+- SELL: `limit = best_bid * (1 - bps/10000)`
+
+Safety:
+- if book age > 1200ms → block and alert
+- expires: now + 1500ms (FAK)
+
+### 8.3 Risk checks (Risk Engine)
+Reject if:
+- relationship not ACTIVE
+- session key invalid/expired
+- per-market exposure would exceed `max_per_market_usdc`
+- total exposure would exceed `max_total_exposure_usdc`
+- daily realized PnL below `-max_daily_loss_usdc`
+- liquidity below `min_liquidity_usdc`
+
+---
+
+## 9) Service implementations (what each team codes)
+
+### API (Axum)
+Endpoints (MVP):
+- `GET /leaders`
+- `POST /copy` (create relationship)
+- `POST /copy/{id}/activate`
+- `POST /copy/{id}/pause`
+- `GET /copy/{id}/status`
+- `POST /session-keys` (create & return public key + id)
+
+Activation rule:
+- cannot activate unless session key exists + valid.
+
+### Chain Watcher
+- WS subscribe to ERC-1155 Transfer events involving leader proxy
+- dedupe by `{tx_hash, log_index}`
+- upsert positions cache
+
+### Portfolio Engine
+- consumes `LeaderDeltaV1`
+- computes `RebalancePlanV1`
+- stores plan in DB (payload) and emits
+
+### CLOB WS client
+- maintains best bid/ask cache in Redis
+- emits fills into stream or hands off to router via shared cache
+
+### Execution Engine
+- consumes plan, runs risk, emits intents
+
+### Order Router
+- inserts orders row keyed by `client_order_id`
+- calls signer, then submits REST
+- updates status; processes fills
+
+Order state machine:
+```mermaid
+stateDiagram-v2
+  [*] --> CREATED
+  CREATED --> SIGNED
+  CREATED --> FAILED
+  SIGNED --> SUBMITTED
+  SUBMITTED --> ACCEPTED
+  SUBMITTED --> REJECTED
+  ACCEPTED --> PARTIALLY_FILLED
+  ACCEPTED --> FILLED
+  ACCEPTED --> CANCELED
+  ACCEPTED --> EXPIRED
+  REJECTED --> [*]
+  FILLED --> [*]
+  FAILED --> [*]
+  EXPIRED --> [*]
+  CANCELED --> [*]
+```
+
+### Signer
+- validates key window + revocation
+- validates policy_hash matches relationship
+- signs typed data
+
+### Reconciler
+- periodic sync to correct drift
+- startup resync
+
+---
+
+## 10) Postgres schema (DDL)
+
+> Copy/paste runnable. Uses numeric for precision and unique constraints for idempotency.
+
+### Extensions
 ```sql
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS citext;
 ```
 
-## Enums
+### Enums
 ```sql
 DO $$ BEGIN
   CREATE TYPE relationship_status AS ENUM ('ACTIVE','PAUSED','STOPPED');
@@ -248,7 +432,7 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 ```
 
-## Users & wallets
+### Users & wallets
 ```sql
 CREATE TABLE IF NOT EXISTS users (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -258,23 +442,23 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS wallets (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id           uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id           uuid REFERENCES users(id) ON DELETE CASCADE,
   chain             text NOT NULL DEFAULT 'polygon',
   wallet_address    text NOT NULL,
-  wallet_kind       text NOT NULL, -- 'safe_proxy' | 'eoa' | 'erc4337' ...
+  wallet_kind       text NOT NULL,
   created_at        timestamptz NOT NULL DEFAULT now(),
   UNIQUE(chain, wallet_address)
 );
 CREATE INDEX IF NOT EXISTS wallets_user_id_idx ON wallets(user_id);
 ```
 
-## Leaders
+### Leaders
 ```sql
 CREATE TABLE IF NOT EXISTS leaders (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   display_name        text,
-  leader_wallet_id    uuid REFERENCES wallets(id) ON DELETE SET NULL, -- optional
-  leader_proxy_addr   text NOT NULL,   -- proxy wallet being mirrored
+  leader_wallet_id    uuid REFERENCES wallets(id) ON DELETE SET NULL,
+  leader_proxy_addr   text NOT NULL,
   source              text NOT NULL DEFAULT 'onchain',
   is_active           boolean NOT NULL DEFAULT true,
   created_at          timestamptz NOT NULL DEFAULT now(),
@@ -283,7 +467,7 @@ CREATE TABLE IF NOT EXISTS leaders (
 CREATE INDEX IF NOT EXISTS leaders_active_idx ON leaders(is_active);
 ```
 
-## Copy relationships (1 leader per follower)
+### Copy relationships
 ```sql
 CREATE TABLE IF NOT EXISTS copy_relationships (
   id                        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -292,20 +476,17 @@ CREATE TABLE IF NOT EXISTS copy_relationships (
   leader_id                 uuid NOT NULL REFERENCES leaders(id) ON DELETE CASCADE,
   status                    relationship_status NOT NULL DEFAULT 'PAUSED',
 
-  -- Allocation + scaling
-  allocation_usdc           numeric(38, 8) NOT NULL, -- follower bankroll allocated to this relationship
-  leader_reference_usdc     numeric(38, 8),          -- cached reference for scale computation (optional)
-  scale_mode                text NOT NULL DEFAULT 'proportional', -- MVP: proportional only
+  allocation_usdc           numeric(38, 8) NOT NULL,
+  leader_reference_usdc     numeric(38, 8),
+  scale_mode                text NOT NULL DEFAULT 'proportional',
 
-  -- Risk caps (MVP)
   max_per_market_usdc       numeric(38, 8) NOT NULL,
   max_total_exposure_usdc   numeric(38, 8) NOT NULL,
   max_daily_loss_usdc       numeric(38, 8) NOT NULL,
   max_slippage_bps          int NOT NULL DEFAULT 75,
   min_liquidity_usdc        numeric(38, 8) NOT NULL DEFAULT 500,
 
-  -- Session key linkage
-  session_key_id            uuid,          -- references session_keys.id
+  session_key_id            uuid,
   session_key_required      boolean NOT NULL DEFAULT true,
 
   created_at                timestamptz NOT NULL DEFAULT now(),
@@ -317,27 +498,27 @@ CREATE INDEX IF NOT EXISTS copy_relationships_status_idx ON copy_relationships(s
 CREATE INDEX IF NOT EXISTS copy_relationships_leader_idx ON copy_relationships(leader_id);
 ```
 
-## Session keys (delegated trading)
+### Session keys
 ```sql
 CREATE TABLE IF NOT EXISTS session_keys (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   follower_wallet_id  uuid NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,
   public_key          text NOT NULL,
-  key_handle          text NOT NULL,        -- reference into KMS/HSM or encrypted blob identifier
+  key_handle          text NOT NULL,
   valid_from          timestamptz NOT NULL DEFAULT now(),
-  valid_until         timestamptz NOT NULL, -- MUST expire
+  valid_until         timestamptz NOT NULL,
   revoked_at          timestamptz,
-  policy_hash         text NOT NULL,        -- hash of enforced policy/caps allowlist
+  policy_hash         text NOT NULL,
   created_at          timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS session_keys_wallet_idx ON session_keys(follower_wallet_id);
 CREATE INDEX IF NOT EXISTS session_keys_valid_idx ON session_keys(valid_until, revoked_at);
 ```
 
-## Markets & tokens (minimal cache)
+### Markets & tokens
 ```sql
 CREATE TABLE IF NOT EXISTS markets (
-  id                 text PRIMARY KEY,      -- "mkt_..."
+  id                 text PRIMARY KEY,
   question           text,
   is_active          boolean NOT NULL DEFAULT true,
   created_at         timestamptz NOT NULL DEFAULT now(),
@@ -345,7 +526,7 @@ CREATE TABLE IF NOT EXISTS markets (
 );
 
 CREATE TABLE IF NOT EXISTS market_tokens (
-  token_id           text PRIMARY KEY,      -- "pm_token_..."
+  token_id           text PRIMARY KEY,
   market_id          text NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
   outcome            outcome_type NOT NULL DEFAULT 'OTHER',
   decimals           int NOT NULL DEFAULT 6
@@ -353,7 +534,7 @@ CREATE TABLE IF NOT EXISTS market_tokens (
 CREATE INDEX IF NOT EXISTS market_tokens_market_idx ON market_tokens(market_id);
 ```
 
-## Positions snapshots (cached truth)
+### Positions
 ```sql
 CREATE TABLE IF NOT EXISTS positions (
   id                 bigserial PRIMARY KEY,
@@ -367,7 +548,7 @@ CREATE TABLE IF NOT EXISTS positions (
 CREATE INDEX IF NOT EXISTS positions_owner_idx ON positions(owner_wallet_addr);
 ```
 
-## Leader deltas (idempotent)
+### Leader deltas
 ```sql
 CREATE TABLE IF NOT EXISTS leader_deltas (
   id                bigserial PRIMARY KEY,
@@ -382,7 +563,7 @@ CREATE TABLE IF NOT EXISTS leader_deltas (
 CREATE INDEX IF NOT EXISTS leader_deltas_leader_block_idx ON leader_deltas(leader_id, block_number);
 ```
 
-## Rebalance plans
+### Plans
 ```sql
 CREATE TABLE IF NOT EXISTS rebalance_plans (
   id                 uuid PRIMARY KEY,
@@ -394,11 +575,11 @@ CREATE TABLE IF NOT EXISTS rebalance_plans (
 CREATE INDEX IF NOT EXISTS rebalance_plans_rel_created_idx ON rebalance_plans(relationship_id, created_at DESC);
 ```
 
-## Orders (idempotency anchor)
+### Orders
 ```sql
 CREATE TABLE IF NOT EXISTS orders (
   id                   uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  client_order_id      uuid NOT NULL, -- from OrderIntent
+  client_order_id      uuid NOT NULL,
   relationship_id      uuid NOT NULL REFERENCES copy_relationships(id) ON DELETE CASCADE,
   plan_id              uuid REFERENCES rebalance_plans(id) ON DELETE SET NULL,
   token_id             text NOT NULL REFERENCES market_tokens(token_id) ON DELETE RESTRICT,
@@ -416,14 +597,13 @@ CREATE TABLE IF NOT EXISTS orders (
 
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now(),
-
   UNIQUE(client_order_id)
 );
 CREATE INDEX IF NOT EXISTS orders_rel_status_idx ON orders(relationship_id, status);
 CREATE INDEX IF NOT EXISTS orders_exchange_idx ON orders(exchange_order_id);
 ```
 
-## Fills
+### Fills
 ```sql
 CREATE TABLE IF NOT EXISTS fills (
   id                   bigserial PRIMARY KEY,
@@ -442,7 +622,7 @@ CREATE INDEX IF NOT EXISTS fills_client_order_idx ON fills(client_order_id);
 CREATE INDEX IF NOT EXISTS fills_token_time_idx ON fills(token_id, fill_time DESC);
 ```
 
-## Daily risk accounting (MVP)
+### Daily risk
 ```sql
 CREATE TABLE IF NOT EXISTS daily_risk (
   id                   bigserial PRIMARY KEY,
@@ -457,7 +637,7 @@ CREATE TABLE IF NOT EXISTS daily_risk (
 CREATE INDEX IF NOT EXISTS daily_risk_day_idx ON daily_risk(day);
 ```
 
-## Triggers for updated_at (optional)
+### updated_at triggers
 ```sql
 CREATE OR REPLACE FUNCTION set_updated_at()
 RETURNS TRIGGER AS $$
@@ -487,126 +667,44 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ---
 
-# Sequence diagram (leader action → follower fill)
+## 11) Sequence diagram (setup)
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant L as Leader Proxy Wallet
-  participant P as Polygon RPC (WS)
-  participant CW as Chain Watcher
-  participant RDS as Redis Streams
-  participant PE as Portfolio Engine
-  participant RE as Risk Engine
-  participant EE as Execution Engine
-  participant OR as Order Router
-  participant SG as Signer (Session Key)
-  participant CWS as CLOB WS
-  participant C as CLOB REST
+  participant UI as Frontend
+  participant API as API Service
+  participant SG as Signer Service
+  participant W as Follower Wallet/Smart Wallet
+  participant PG as Postgres
 
-  L->>P: ERC-1155 TransferSingle/Batch (position change)
-  P-->>CW: Log event (near real-time)
-  CW->>RDS: Publish LeaderDeltaV1
-  CW->>PG: Upsert leader_deltas + positions cache (idempotent)
+  UI->>API: POST /copy (caps + allocation + leader)
+  API->>PG: insert relationship (PAUSED)
 
-  RDS-->>PE: Consume LeaderDeltaV1
-  PE->>PG: Load follower settings + snapshots
-  PE->>RDS: Publish RebalancePlanV1 (plan_id)
+  UI->>API: POST /session-keys (request)
+  API->>SG: create_key_handle()
+  SG-->>API: key_handle + public_key
+  API->>PG: insert session_keys(valid_until, policy_hash)
+  API-->>UI: session_key_id + public_key + policy
 
-  RDS-->>EE: Consume RebalancePlanV1
-  EE->>RE: Evaluate caps + guards
-  RE-->>EE: Approved deltas or Blocked(reason)
-  EE->>RDS: Publish OrderIntentV1 (client_order_id)
+  UI->>W: User enables session key policy (one-time approval)
+  W-->>UI: enablement proof
 
-  RDS-->>OR: Consume OrderIntentV1
-  OR->>PG: Insert orders row (UNIQUE client_order_id)
-  OR->>SG: Sign typed-data for order intent
-  SG-->>OR: SignedOrderV1
-  OR->>C: POST /order (signed payload)
-  C-->>OR: order accepted + exchange_order_id
-  OR->>PG: Update order status ACCEPTED
-
-  CWS-->>OR: Fill event (user channel)
-  OR->>PG: Insert fills + update order status FILLED/PARTIALLY_FILLED
-  OR->>RDS: Publish FillEventV1
+  UI->>API: POST /copy/{id}/activate (proof)
+  API->>PG: set ACTIVE
+  API-->>UI: ACTIVE
 ```
 
 ---
 
-## Latency budgets (targets)
-These are practical engineering targets to maintain your “fastest” claim.
-
-- **T0: leader tx mined → log delivered to Chain Watcher:** 150–800 ms (WS + provider dependent)
-- **CW publish + PE compute:** 10–50 ms typical
-- **EE pricing + risk + intent:** 5–30 ms typical
-- **Signer round-trip:** 5–30 ms typical (HSM/KMS can add variance)
-- **REST submit to CLOB:** 50–250 ms typical
-- **Fill:** market dependent (instant to seconds)
-
-**MVP SLO:** 95% of “small delta” rebalances should submit an order within **< 1.5s** of the leader log being observed (not filled; submitted).
+## 12) Latency targets
+- observed delta → submitted order: **< 1.5s p95** (market dependent)
 
 ---
 
-## Implementation notes (MVP safety)
-1. **Idempotency is the spine**
-   - `leader_deltas` unique on `{tx_hash, log_index}`
-   - `orders` unique on `{client_order_id}`
-   - fills unique on `{exchange_order_id, fill_time, filled_size}`
-
-2. **Staleness guard**
-   - If book data for market is older than (e.g.) 1200ms → do not trade; emit alert.
-
-3. **Mandatory caps if offline**
-   - `max_per_market_usdc`, `max_total_exposure_usdc`, `max_daily_loss_usdc` are required.
-   - If missing → relationship cannot be ACTIVE.
-
-4. **Kill switch**
-   - API: pause relationship immediately (server stops producing intents)
-   - Wallet-level: revoke session key policy (trustless stop; outside MVP UI but must exist)
-
----
-
-## Minimal “done” criteria per service (MVP)
-
-### Chain Watcher
-- Subscribes to logs; emits `LeaderDeltaV1`
-- Writes `leader_deltas` + updates `positions` for leader proxy addr
-- Reconnect + catch-up block range
-
-### Portfolio Engine
-- Consumes deltas; loads follower settings + follower positions
-- Emits `RebalancePlanV1` with computed `desired_delta`
-
-### Execution Engine
-- Converts desired_delta → `OrderIntentV1`
-- Uses best bid/ask cache; enforces slippage bps
-- Emits intent and nothing else (keeps boundary clean)
-
-### Order Router
-- Idempotent insert/update in `orders`
-- Calls signer; submits REST; updates status
-- Consumes fills; updates `fills` + final order state
-
-### Signer
-- Signs EIP-712 typed data given `session_key_id`
-- Enforces local policy hash match + validity window
-
-### Reconciler
-- Periodically checks drift; emits drift correction plans
-
----
-
-## Appendix: quick ER view (conceptual)
-
-```mermaid
-erDiagram
-  users ||--o{ wallets : has
-  leaders ||--o{ copy_relationships : mirrored_by
-  wallets ||--o{ copy_relationships : follower_wallet
-  wallets ||--o{ session_keys : delegates
-  copy_relationships ||--o{ rebalance_plans : creates
-  rebalance_plans ||--o{ orders : spawns
-  orders ||--o{ fills : results_in
-  markets ||--o{ market_tokens : contains
-  market_tokens ||--o{ positions : held_as
-```
+## 13) Quick mental model
+- Chain Watcher: **what changed**
+- Portfolio Engine: **what follower should hold**
+- Execution Engine: **how to trade**
+- Order Router: **exactly-once placement**
+- Signer: **offline signing without master-key custody**
