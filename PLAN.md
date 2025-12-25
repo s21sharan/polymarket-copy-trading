@@ -50,23 +50,23 @@ flowchart LR
     C[Live Status]
   end
 
-  subgraph API[API Service (Axum)]
+  subgraph API["API Service - Axum"]
     API1[Auth + Users]
     API2[Leader Directory]
     API3[Copy Relationship API]
     API4[Settings + Risk Caps]
-    API5[Pause/Kill Switch]
+    API5["Pause/Kill Switch"]
   end
 
   subgraph Core[Core Trading Plane]
-    W1[Chain Watcher\n(Polygon logs)]
-    PE[Portfolio Engine\n(Target positions)]
-    RE[Risk Engine\n(Caps + guards)]
-    EE[Execution Engine\n(Price + order intents)]
-    OR[Order Router\n(idempotent submit)]
-    SG[Signer\n(session-key signing)]
-    WS[CLOB WS Client\n(book + fills)]
-    RC[Reconciler\n(drift + resync)]
+    W1["Chain Watcher\nPolygon logs"]
+    PE["Portfolio Engine\nTarget positions"]
+    RE["Risk Engine\nCaps + guards"]
+    EE["Execution Engine\nPrice + order intents"]
+    OR["Order Router\nidempotent submit"]
+    SG["Signer\nsession-key signing"]
+    WS["CLOB WS Client\nbook + fills"]
+    RC["Reconciler\ndrift + resync"]
   end
 
   subgraph Data[Data Layer]
