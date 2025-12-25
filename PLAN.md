@@ -708,3 +708,311 @@ sequenceDiagram
 - Execution Engine: **how to trade**
 - Order Router: **exactly-once placement**
 - Signer: **offline signing without master-key custody**
+
+---
+
+## 14) Tech stack decision
+
+### Decision: **Rust-first backend, TypeScript for frontend**
+
+**Backend (Rust):**
+- All trading-critical services: `chain_watcher`, `portfolio_engine`, `execution_engine`, `order_router`, `signer`, `clob_ws`, `reconciler`
+- API service (`api`): Axum-based REST API
+- Shared crates: `contracts`, `portfolio`, `risk`, `chain`, `clob`, `signing`
+
+**Rationale:**
+1. **Performance**: Sub-second latency targets require low-latency execution. Rust's zero-cost abstractions and predictable performance are critical for trading systems.
+2. **Safety**: Memory safety without GC pauses is essential for financial systems handling real money.
+3. **Ecosystem**: Strong async runtime (Tokio), excellent WebSocket support, mature Postgres drivers, and crypto libraries (ethers-rs, alloy).
+4. **Consistency**: Single language reduces context switching, simplifies deployment, and makes code review easier.
+5. **Type safety**: Rust's type system catches errors at compile time, critical for financial logic.
+
+**Frontend (TypeScript/React):**
+- Web UI for leader discovery, copy setup, status monitoring
+- Can be built independently and deployed separately
+
+**What we're NOT using:**
+- Node.js backend services (would introduce GC pauses and lower performance)
+- Python (too slow for real-time trading, GIL issues)
+- Go (good but Rust's type system and ecosystem better for this use case)
+
+**Exception:**
+- If we need rapid prototyping of non-critical features (e.g., admin dashboards, analytics), we can add a lightweight Node.js service later. But core trading path stays Rust.
+
+---
+
+## 15) Build order (sequential dependencies)
+
+### Phase 0: Foundation
+**Must complete before anything else:**
+1. **Database schema** (Postgres DDL from section 10)
+   - Run migrations, verify constraints
+   - Set up connection pooling config
+2. **Shared crates** (foundation for all services)
+   - `contracts`: ERC-1155 ABI, event parsing, address types
+   - `chain`: RPC client wrapper, block/log fetching utilities
+   - `clob`: CLOB API client traits, message types
+   - `portfolio`: position types, delta calculations
+   - `risk`: risk check types and validation logic
+   - `signing`: session key types, policy validation
+3. **Redis setup**
+   - Streams configuration
+   - Consumer group setup
+   - Message serialization (serde)
+
+**Deliverable**: All services can import shared types; no circular deps.
+
+---
+
+### Phase 1: Data ingestion
+**Goal**: Get leader position data flowing into the system.
+
+1. **Chain Watcher**
+   - Polygon RPC WebSocket subscription
+   - ERC-1155 Transfer event parsing
+   - Deduplication by `{tx_hash, log_index}`
+   - Emit `LeaderDeltaV1` to Redis stream
+   - Persist to `leader_deltas` table
+   - Position cache updates in Redis
+
+2. **CLOB WS Client**
+   - WebSocket connection to Polymarket CLOB
+   - Book updates → Redis cache (best bid/ask per token)
+   - Fill events → stream or cache
+   - Reconnection logic + catch-up
+
+**Deliverable**: Can observe leader trades and market data in real-time.
+
+**Testing**: Mock leader trades, verify deltas appear in stream and DB.
+
+---
+
+### Phase 2: Planning & risk
+**Goal**: Compute what follower should do.
+
+1. **Portfolio Engine**
+   - Consume `LeaderDeltaV1` from stream
+   - Fetch current follower positions (from cache or DB)
+   - Compute `RebalancePlanV1` (proportional scaling algorithm)
+   - Emit plan to stream
+   - Persist to `rebalance_plans` table
+
+2. **Risk Engine** (integrated into Execution Engine)
+   - Relationship status checks
+   - Session key validation
+   - Exposure caps (per-market, total)
+   - Daily loss limits
+   - Liquidity checks
+
+**Deliverable**: System can generate rebalance plans from leader deltas.
+
+**Testing**: Create test relationship, inject leader delta, verify plan generated.
+
+---
+
+### Phase 3: Execution
+**Goal**: Place orders on Polymarket.
+
+1. **Execution Engine**
+   - Consume `RebalancePlanV1`
+   - Run risk checks
+   - Generate `OrderIntentV1` (price from book cache, slippage limits)
+   - Emit to stream
+
+2. **Signer**
+   - Session key lookup and validation
+   - Policy hash verification
+   - Typed data signing (EIP-712)
+   - Key storage (HSM/KMS or encrypted file for MVP)
+
+3. **Order Router**
+   - Consume `OrderIntentV1`
+   - Generate `client_order_id` (UUID)
+   - Call signer → get `SignedOrderV1`
+   - Submit to CLOB REST API
+   - Handle responses → `OrderSubmitResultV1`
+   - Update `orders` table
+   - Process fills from CLOB WS → `FillEventV1` → update positions
+
+**Deliverable**: End-to-end: leader trade → follower order placed.
+
+**Testing**: Full integration test with testnet/mock CLOB.
+
+---
+
+### Phase 4: API & activation
+**Goal**: Users can set up and activate copy trading.
+
+1. **API Service** (Axum)
+   - `GET /leaders` (directory)
+   - `POST /copy` (create relationship, PAUSED)
+   - `POST /session-keys` (create session key, return policy)
+   - `POST /copy/{id}/activate` (verify session key enabled, set ACTIVE)
+   - `POST /copy/{id}/pause` (set PAUSED)
+   - `GET /copy/{id}/status` (relationship + recent plans + orders)
+
+**Deliverable**: Frontend can create relationships and activate them.
+
+**Testing**: Full setup flow via API, verify activation enables trading.
+
+---
+
+### Phase 5: Reliability
+**Goal**: Handle failures and drift.
+
+1. **Reconciler**
+   - Periodic position sync (every 5-10 minutes)
+   - Compare on-chain positions vs. our records
+   - Generate drift correction plans
+   - Startup resync (catch up on missed events)
+
+2. **Error handling & monitoring**
+   - DLQ processing for failed messages
+   - Alerting on critical failures
+   - Metrics (latency, order success rate, drift)
+
+**Deliverable**: System recovers from failures and corrects drift automatically.
+
+---
+
+### Phase 6: Frontend (can start in parallel after Phase 4)
+1. Leader discovery UI
+2. Copy setup flow
+3. Status dashboard
+4. Pause/resume controls
+
+---
+
+## 16) Parallel development plan (Henry + Sharan)
+
+### Strategy: **Split by data flow layers**
+
+This minimizes blocking dependencies while maintaining clear integration points.
+
+---
+
+### **Developer 1 (Sharan): Data & Planning Layer**
+
+**Ownership:**
+- Phase 0: Shared crates (`contracts`, `chain`, `portfolio`, `clob` message types)
+- Phase 1: Chain Watcher + CLOB WS Client
+- Phase 2: Portfolio Engine
+- Phase 5: Reconciler
+
+**Key deliverables:**
+- `LeaderDeltaV1` events flowing into Redis stream
+- `RebalancePlanV1` events flowing into Redis stream
+- Position cache in Redis
+- Book data cache in Redis
+
+**Integration points:**
+- Must agree on Redis stream message formats (section 7) with Developer 2
+- Must agree on shared crate APIs (section 4) with Developer 2
+- Database schema (section 10) is shared but Developer 1 writes to `leader_deltas`, `rebalance_plans`, `positions`
+
+**Can work independently once:**
+- Database schema is defined
+- Redis stream contracts are agreed upon
+- Shared crate interfaces are stubbed
+
+---
+
+### **Developer 2 (Henry): Execution & API Layer**
+
+**Ownership:**
+- Phase 0: Shared crates (`risk`, `signing`)
+- Phase 3: Execution Engine + Signer + Order Router
+- Phase 4: API Service
+- Phase 6: Frontend (if time permits)
+
+**Key deliverables:**
+- `OrderIntentV1` → `SignedOrderV1` → `OrderSubmitResultV1` flow
+- REST API for relationship management
+- Session key management
+
+**Integration points:**
+- Consumes `RebalancePlanV1` from Redis stream (from Developer 1)
+- Consumes book data from Redis cache (from Developer 1)
+- Writes to `orders`, `fills`, `copy_relationships`, `session_keys` tables
+- Must agree on shared crate APIs with Developer 1
+
+**Can work independently once:**
+- Database schema is defined
+- Redis stream contracts are agreed upon
+- Can mock `RebalancePlanV1` events for testing
+- Can mock book data in Redis for testing
+
+---
+
+### **Coordination approach**
+
+**Foundation phase:**
+- **Both**: Pair on database schema review and shared crate interface design
+- **Sharan**: Implement `contracts`, `chain`, `portfolio`, `clob` crates
+- **Henry**: Implement `risk`, `signing` crates
+- **Integration checkpoint**: Review shared crate APIs together, merge to main
+
+**Data ingestion phase:**
+- **Sharan**: Chain Watcher + CLOB WS Client
+- **Henry**: Can start Execution Engine (mocking inputs) OR help with API design
+- **Daily sync**: Verify Redis stream formats match expectations
+
+**Planning phase:**
+- **Sharan**: Portfolio Engine
+- **Henry**: Execution Engine (can now consume real `RebalancePlanV1` from Sharan's work)
+- **Integration checkpoint**: End-to-end test with mocked order submission
+
+**Execution phase:**
+- **Sharan**: Help with integration testing, start Reconciler design
+- **Henry**: Signer + Order Router
+- **Integration checkpoint**: Real order submission to testnet/mock CLOB
+
+**API phase:**
+- **Sharan**: Reconciler
+- **Henry**: API Service
+- **Integration checkpoint**: Full user flow (create relationship → activate → see trades)
+
+**Polish phase:**
+- **Both**: Bug fixes, monitoring, documentation
+- **Henry**: Frontend (if time)
+
+---
+
+### **Communication protocol**
+
+1. **Daily standup** (15 min): What each person built yesterday, blockers, integration needs
+2. **Shared crate changes**: Must be reviewed by both before merging (these are the contracts between layers)
+3. **Redis stream schema changes**: Must be agreed upon (affects both sides)
+4. **Database migrations**: Coordinate (both need to run them)
+5. **Integration testing**: End of each week, run full flow with both developers' code
+
+---
+
+### **Risk mitigation**
+
+**If Developer 1 is blocked:**
+- Developer 2 can continue with mocked `RebalancePlanV1` events
+- Developer 2 can help with Chain Watcher if needed
+
+**If Developer 2 is blocked:**
+- Developer 1 can continue building Portfolio Engine
+- Developer 1 can help with Execution Engine if needed
+
+**If shared crate changes needed:**
+- Both developers review together
+- Update this doc if interfaces change
+- Maintain backward compatibility where possible
+
+**If Redis stream format changes:**
+- Both developers must update consumers/producers
+- Version the streams (`v1`, `v2`) if breaking changes needed
+
+---
+
+### **Success criteria for parallel work**
+
+✅ Each developer can run their services independently  
+✅ Integration points are well-defined (Redis streams, shared crates, DB schema)  
+✅ No circular dependencies between workstreams  
+✅ Weekly integration tests pass  
+✅ Both developers understand the full system flow
