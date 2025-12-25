@@ -398,7 +398,46 @@ stateDiagram-v2
 
 ---
 
-## 10) Postgres schema (DDL)
+## 10) Database hosting
+
+### Postgres: Supabase (direct Postgres connections)
+
+**Provider:** Supabase Postgres  
+**Connection method:** Direct Postgres protocol (standard `postgresql://` connection strings)  
+**Rust driver:** `sqlx` (with compile-time SQL checking, built-in connection pooling, and migration support)
+
+**Connection strings:**
+- **Application (pooled):** Use port `6543` with `pgbouncer=true` parameter
+  - `postgresql://user:pass@db.xxx.supabase.co:6543/postgres?pgbouncer=true`
+  - Handles connection pooling via PgBouncer
+  - Recommended for all Rust services
+- **Migrations/admin (direct):** Use port `5432`
+  - `postgresql://user:pass@db.xxx.supabase.co:5432/postgres`
+  - Full Postgres features, use for migrations and admin tasks
+
+**sqlx setup:**
+- Features: `runtime-tokio-native-tls`, `postgres`, `uuid`, `chrono`, `json`
+- Built-in connection pooling via `PgPool`
+- Compile-time SQL checking (catches errors at build time)
+- Built-in migrations via `sqlx migrate`
+- Type-safe queries with automatic type mapping
+
+**Important notes:**
+- All services connect via standard Postgres protocol (not REST API)
+- Use pooled connection (6543) for application code
+- Use direct connection (5432) for migrations
+- Extensions: `pgcrypto` and `citext` are available
+- Connection pooling: sqlx's `PgPool` + Supabase PgBouncer (transaction mode)
+- If prepared statement issues arise with pooled connections, add `?prepare=false` to connection string or use `query()` instead of `query_as!()` macros
+
+**Migration strategy:**
+- Vendor-agnostic: uses standard Postgres features only
+- Easy to migrate: change `DATABASE_URL` env var + pg_dump/restore
+- No Supabase-specific features used (no Auth, Realtime, Storage)
+
+---
+
+## 11) Postgres schema (DDL)
 
 > Copy/paste runnable. Uses numeric for precision and unique constraints for idempotency.
 
@@ -667,7 +706,7 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ---
 
-## 11) Sequence diagram (setup)
+## 12) Sequence diagram (setup)
 
 ```mermaid
 sequenceDiagram
@@ -697,12 +736,12 @@ sequenceDiagram
 
 ---
 
-## 12) Latency targets
+## 13) Latency targets
 - observed delta → submitted order: **< 1.5s p95** (market dependent)
 
 ---
 
-## 13) Quick mental model
+## 14) Quick mental model
 - Chain Watcher: **what changed**
 - Portfolio Engine: **what follower should hold**
 - Execution Engine: **how to trade**
@@ -711,7 +750,7 @@ sequenceDiagram
 
 ---
 
-## 14) Tech stack decision
+## 15) Tech stack decision
 
 ### Decision: **Rust-first backend, TypeScript for frontend**
 
@@ -741,11 +780,11 @@ sequenceDiagram
 
 ---
 
-## 15) Build order (sequential dependencies)
+## 16) Build order (sequential dependencies)
 
 ### Phase 0: Foundation
 **Must complete before anything else:**
-1. **Database schema** (Postgres DDL from section 10)
+1. **Database schema** (Postgres DDL from section 11)
    - Run migrations, verify constraints
    - Set up connection pooling config
 2. **Shared crates** (foundation for all services)
@@ -883,7 +922,7 @@ sequenceDiagram
 
 ---
 
-## 16) Parallel development plan (Henry + Sharan)
+## 17) Parallel development plan (Henry + Sharan)
 
 ### Strategy: **Split by data flow layers**
 
@@ -908,7 +947,7 @@ This minimizes blocking dependencies while maintaining clear integration points.
 **Integration points:**
 - Must agree on Redis stream message formats (section 7) with Developer 2
 - Must agree on shared crate APIs (section 4) with Developer 2
-- Database schema (section 10) is shared but Developer 1 writes to `leader_deltas`, `rebalance_plans`, `positions`
+- Database schema (section 11) is shared but Developer 1 writes to `leader_deltas`, `rebalance_plans`, `positions`
 
 **Can work independently once:**
 - Database schema is defined
