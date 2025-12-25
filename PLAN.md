@@ -20,7 +20,7 @@ flowchart LR
     C[Live Status]
   end
 
-  subgraph API[API Service (Axum)]
+  subgraph API["API Service - Axum"]
     API1[Auth + Users]
     API2[Leader Directory]
     API3[Copy Relationship API]
@@ -28,24 +28,24 @@ flowchart LR
   end
 
   subgraph Core[Core Trading Plane]
-    W1[Chain Watcher\n(Polygon logs)]
-    E1[Portfolio Engine\n(Target positions)]
-    R1[Risk Engine\n(Caps + guards)]
-    X1[Execution Engine\n(Price + order intents)]
-    M1[CLOB WS Client\n(book + fills)]
-    O1[Order Router\n(idempotent submit)]
-    K1[Session Key Signer\n(HSM/KMS-backed)]
-    RC1[Reconciler\n(drift + resync)]
+    W1["Chain Watcher\nPolygon logs"]
+    E1["Portfolio Engine\nTarget positions"]
+    R1["Risk Engine\nCaps + guards"]
+    X1["Execution Engine\nPrice + order intents"]
+    M1["CLOB WS Client\nbook + fills"]
+    O1["Order Router\nidempotent submit"]
+    K1["Session Key Signer\nHSM/KMS-backed"]
+    RC1["Reconciler\ndrift + resync"]
   end
 
   subgraph Data[Data Layer]
     PG[(Postgres)]
-    RD[(Redis\nCache + Streams)]
+    RD[("Redis\nCache + Streams")]
   end
 
   subgraph Ext[External]
     RPC[Polygon RPC WS/HTTP]
-    CLOB[Polymarket CLOB\nWS + REST]
+    CLOB["Polymarket CLOB\nWS + REST"]
   end
 
   UI --> API
