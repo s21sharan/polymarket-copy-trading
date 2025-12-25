@@ -1,0 +1,62 @@
+[workspace]
+resolver = "2"
+members = [
+    # Shared crates
+    "crates/contracts",
+    "crates/chain",
+    "crates/clob",
+    "crates/portfolio",
+    "crates/risk",
+    "crates/signing",
+    # Services
+    "services/api",
+    "services/chain_watcher",
+    "services/portfolio_engine",
+    "services/execution_engine",
+    "services/order_router",
+    "services/signer",
+    "services/clob_ws",
+    "services/reconciler",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2025"
+rust-version = "1.92"
+
+[workspace.dependencies]
+# Async runtime
+tokio = { version = "1.35", features = ["full"] }
+
+# Database
+sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "uuid", "chrono", "json"] }
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Error handling
+anyhow = "1.0"
+thiserror = "1.0"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Crypto/blockchain
+alloy = { version = "0.3", features = ["full"] }
+ethers = { version = "2.0", features = ["full"] }
+
+# Redis
+redis = { version = "0.24", features = ["tokio-comp", "streams"] }
+
+# HTTP/Web
+axum = "0.7"
+tower = "0.4"
+tower-http = { version = "0.5", features = ["cors"] }
+
+# Utilities
+uuid = { version = "1.6", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+dotenv = "0.15"
+

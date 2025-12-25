@@ -134,6 +134,13 @@ If wallet-level enforcement is not possible in v0, ship with **very low caps + v
 
 ## 4) Module boundaries (parallelizable)
 
+### Project structure
+All code lives in `polymarket-copy-trading/` (current directory):
+- **Shared crates**: `crates/{contracts,chain,clob,portfolio,risk,signing}/`
+- **Services**: `services/{api,chain_watcher,portfolio_engine,execution_engine,order_router,signer,clob_ws,reconciler}/`
+- **Migrations**: `migrations/`
+- **Workspace root**: `Cargo.toml` at project root
+
 ### Services
 - `api` (Axum): leader directory, relationship/caps CRUD, status, pause/resume
 - `chain_watcher`: Polygon logs → `LeaderDeltaV1`
@@ -784,9 +791,18 @@ sequenceDiagram
 
 ### Phase 0: Foundation
 **Must complete before anything else:**
+
+0. **Project structure** (workspace setup)
+   - Create Rust workspace in current directory (`polymarket-copy-trading/`)
+   - Shared crates: `crates/{contracts,chain,clob,portfolio,risk,signing}`
+   - Services: `services/{api,chain_watcher,portfolio_engine,execution_engine,order_router,signer,clob_ws,reconciler}`
+   - Workspace `Cargo.toml` at root
+
 1. **Database schema** (Postgres DDL from section 11)
    - Run migrations, verify constraints
    - Set up connection pooling config
+   - Use `DATABASE_URL_DIRECT` (port 5432) for migrations
+
 2. **Shared crates** (foundation for all services)
    - `contracts`: ERC-1155 ABI, event parsing, address types
    - `chain`: RPC client wrapper, block/log fetching utilities
@@ -794,6 +810,7 @@ sequenceDiagram
    - `portfolio`: position types, delta calculations
    - `risk`: risk check types and validation logic
    - `signing`: session key types, policy validation
+
 3. **Redis setup**
    - Streams configuration
    - Consumer group setup
