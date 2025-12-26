@@ -1,0 +1,114 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Build Commands
+
+```bash
+# Build all crates and services
+cargo build
+
+# Build specific service
+cargo build -p api
+cargo build -p chain_watcher
+
+# Run tests
+cargo test
+
+# Run tests for specific crate
+cargo test -p portfolio
+
+# Run a specific service
+cargo run -p api
+cargo run -p chain_watcher
+
+# Check without building
+cargo check
+
+# Format code
+cargo fmt
+
+# Run clippy
+cargo clippy
+```
+
+## Architecture Overview
+
+This is a Polymarket copy trading system that mirrors a leader's on-chain positions to a follower's wallet. The system is designed for **always-on offline trading** using session keys for non-custodial delegation.
+
+### Data Flow
+
+```
+Leader Position Change (on-chain)
+    ↓
+Chain Watcher (Polygon WS logs → LeaderDeltaV1)
+    ↓ Redis Stream
+Portfolio Engine (compute target positions → RebalancePlanV1)
+    ↓ Redis Stream
+Execution Engine (risk checks → OrderIntentV1)
+    ↓ Redis Stream
+Order Router (sign via Signer → submit to CLOB REST)
+    ↓
+Polymarket CLOB
+```
+
+### Workspace Structure
+
+**Shared Crates** (`crates/`):
+- `contracts` - ERC-1155 ABI, event parsing, address types
+- `chain` - Polygon RPC client wrapper, block/log fetching
+- `clob` - Polymarket CLOB API client traits, message types
+- `portfolio` - Position types, delta calculations, proportional scaling
+- `risk` - Risk check types, exposure caps, daily loss limits
+- `signing` - Session key types, policy validation, EIP-712 signing
+
+**Services** (`services/`):
+- `api` - Axum REST API for leader directory, relationship CRUD, pause/resume
+- `chain_watcher` - Subscribes to Polygon logs, emits LeaderDeltaV1 events
+- `portfolio_engine` - Consumes deltas, computes RebalancePlanV1
+- `execution_engine` - Runs risk checks, generates OrderIntentV1
+- `order_router` - Signs orders via signer, submits to CLOB, handles fills
+- `signer` - Session key signing (HSM/KMS preferred)
+- `clob_ws` - WebSocket client for order book and fill events
+- `reconciler` - Periodic drift correction and missed log recovery
+
+### Redis Streams
+
+Message topics for inter-service communication:
+- `leader.delta.v1` - Position changes from Chain Watcher
+- `portfolio.rebalance_plan.v1` - Target positions from Portfolio Engine
+- `execution.order_intent.v1` - Order requests from Execution Engine
+- `execution.order_submit_result.v1` - Order results from Order Router
+- `execution.fill_event.v1` - Fill confirmations
+- `system.alert.v1` - DLQ and alerts
+
+### Database
+
+Uses Supabase Postgres with sqlx. Connection ports:
+- Port 6543 (pooled via PgBouncer) - for application code
+- Port 5432 (direct) - for migrations
+
+Key tables: `users`, `wallets`, `leaders`, `copy_relationships`, `session_keys`, `positions`, `orders`, `fills`, `rebalance_plans`, `leader_deltas`, `daily_risk`
+
+### Key Algorithms
+
+**Proportional Scaling** (Portfolio Engine):
+```
+scale = follower_allocation / leader_reference_bankroll
+target_position[i] = scale * leader_position[i]
+desired_delta[i] = target_position[i] - current_follower_position[i]
+```
+
+**Risk Checks** (Execution Engine):
+- Relationship must be ACTIVE
+- Session key must be valid and not expired
+- Per-market exposure < max_per_market_usdc
+- Total exposure < max_total_exposure_usdc
+- Daily realized PnL > -max_daily_loss_usdc
+
+## Notes
+
+- The `./scripts` directory is a personal sandbox for testing/investigation
+- Latency target: observed delta → submitted order < 1.5s p95
+- Idempotency key for leader deltas: `{tx_hash}:{log_index}`
+- Orders use FAK (Fill-and-Kill) with 1500ms expiry
