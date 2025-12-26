@@ -1,0 +1,206 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Polymarket Copy Trading Redis Stream Messages",
+  "description": "JSON schemas for all Redis stream message contracts",
+
+  "definitions": {
+    "LeaderDeltaV1": {
+      "type": "object",
+      "description": "Emitted by Chain Watcher when leader position changes. Stream: leader.delta.v1",
+      "required": ["schema", "leader_id", "leader_proxy_wallet", "block_number", "tx_hash", "log_index", "deltas", "observed_at_ms"],
+      "properties": {
+        "schema": { "const": "LeaderDeltaV1" },
+        "leader_id": { "type": "string", "format": "uuid" },
+        "leader_proxy_wallet": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+        "block_number": { "type": "integer", "minimum": 0 },
+        "tx_hash": { "type": "string", "pattern": "^0x[a-fA-F0-9]{64}$" },
+        "log_index": { "type": "integer", "minimum": 0 },
+        "deltas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["token_id", "market_id", "outcome", "amount_delta"],
+            "properties": {
+              "token_id": { "type": "string" },
+              "market_id": { "type": "string" },
+              "outcome": { "type": "string", "enum": ["YES", "NO", "OTHER"] },
+              "amount_delta": { "type": "string", "description": "Decimal string, can be negative" }
+            }
+          }
+        },
+        "observed_at_ms": { "type": "integer", "description": "Unix timestamp in milliseconds" }
+      },
+      "additionalProperties": false
+    },
+
+    "RebalancePlanV1": {
+      "type": "object",
+      "description": "Emitted by Portfolio Engine with target positions. Stream: portfolio.rebalance_plan.v1",
+      "required": ["schema", "plan_id", "relationship_id", "leader_id", "follower_id", "scale", "targets", "reason", "created_at_ms"],
+      "properties": {
+        "schema": { "const": "RebalancePlanV1" },
+        "plan_id": { "type": "string", "format": "uuid" },
+        "relationship_id": { "type": "string", "format": "uuid" },
+        "leader_id": { "type": "string", "format": "uuid" },
+        "follower_id": { "type": "string", "format": "uuid" },
+        "scale": { "type": "string", "description": "Decimal string ratio (follower_alloc / leader_bankroll)" },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["token_id", "market_id", "target_position", "current_position", "desired_delta"],
+            "properties": {
+              "token_id": { "type": "string" },
+              "market_id": { "type": "string" },
+              "target_position": { "type": "string", "description": "Decimal string" },
+              "current_position": { "type": "string", "description": "Decimal string" },
+              "desired_delta": { "type": "string", "description": "Decimal string, can be negative" }
+            }
+          }
+        },
+        "reason": {
+          "type": "string",
+          "enum": ["leader_delta", "drift_correction", "manual_rebalance", "startup_resync"]
+        },
+        "created_at_ms": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+
+    "OrderIntentV1": {
+      "type": "object",
+      "description": "Emitted by Execution Engine after risk checks. Stream: execution.order_intent.v1",
+      "required": ["schema", "client_order_id", "plan_id", "relationship_id", "market_id", "token_id", "side", "size", "order_type", "limit_price", "max_slippage_bps", "expires_at_ms"],
+      "properties": {
+        "schema": { "const": "OrderIntentV1" },
+        "client_order_id": { "type": "string", "format": "uuid", "description": "Idempotency key" },
+        "plan_id": { "type": "string", "format": "uuid" },
+        "relationship_id": { "type": "string", "format": "uuid" },
+        "market_id": { "type": "string" },
+        "token_id": { "type": "string" },
+        "side": { "type": "string", "enum": ["BUY", "SELL"] },
+        "size": { "type": "string", "description": "Decimal string, always positive" },
+        "order_type": { "type": "string", "enum": ["FAK", "FOK", "GTC"], "default": "FAK" },
+        "limit_price": { "type": "string", "description": "Decimal string" },
+        "max_slippage_bps": { "type": "integer", "minimum": 0, "maximum": 1000 },
+        "expires_at_ms": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+
+    "SignedOrderV1": {
+      "type": "object",
+      "description": "Internal message from Signer to Order Router (not on stream)",
+      "required": ["schema", "client_order_id", "follower_proxy_wallet", "typed_data", "signature", "signing_key_id", "signed_at_ms"],
+      "properties": {
+        "schema": { "const": "SignedOrderV1" },
+        "client_order_id": { "type": "string", "format": "uuid" },
+        "follower_proxy_wallet": { "type": "string", "pattern": "^0x[a-fA-F0-9]{40}$" },
+        "typed_data": {
+          "type": "object",
+          "properties": {
+            "domain": { "type": "object" },
+            "types": { "type": "object" },
+            "message": { "type": "object" }
+          }
+        },
+        "signature": { "type": "string", "pattern": "^0x[a-fA-F0-9]+$" },
+        "signing_key_id": { "type": "string", "format": "uuid" },
+        "signed_at_ms": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+
+    "OrderSubmitResultV1": {
+      "type": "object",
+      "description": "Emitted by Order Router after CLOB submission. Stream: execution.order_submit_result.v1",
+      "required": ["schema", "client_order_id", "status", "submitted_at_ms"],
+      "properties": {
+        "schema": { "const": "OrderSubmitResultV1" },
+        "client_order_id": { "type": "string", "format": "uuid" },
+        "status": {
+          "type": "string",
+          "enum": ["ACCEPTED", "REJECTED", "FAILED"]
+        },
+        "exchange_order_id": { "type": "string", "description": "Polymarket order ID, null if rejected" },
+        "submitted_at_ms": { "type": "integer" },
+        "error": { "type": "string", "description": "Error message if failed/rejected" }
+      },
+      "additionalProperties": false
+    },
+
+    "FillEventV1": {
+      "type": "object",
+      "description": "Emitted when order is filled (from CLOB WS). Stream: execution.fill_event.v1",
+      "required": ["schema", "exchange_order_id", "client_order_id", "token_id", "side", "filled_size", "avg_price", "fee_paid", "fill_time_ms"],
+      "properties": {
+        "schema": { "const": "FillEventV1" },
+        "exchange_order_id": { "type": "string" },
+        "client_order_id": { "type": "string", "format": "uuid" },
+        "token_id": { "type": "string" },
+        "side": { "type": "string", "enum": ["BUY", "SELL"] },
+        "filled_size": { "type": "string", "description": "Decimal string" },
+        "avg_price": { "type": "string", "description": "Decimal string" },
+        "fee_paid": { "type": "string", "description": "Decimal string" },
+        "fill_time_ms": { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
+
+    "SystemAlertV1": {
+      "type": "object",
+      "description": "Emitted for DLQ, errors, and alerts. Stream: system.alert.v1",
+      "required": ["schema", "alert_id", "severity", "source_service", "message", "created_at_ms"],
+      "properties": {
+        "schema": { "const": "SystemAlertV1" },
+        "alert_id": { "type": "string", "format": "uuid" },
+        "severity": { "type": "string", "enum": ["INFO", "WARN", "ERROR", "CRITICAL"] },
+        "source_service": { "type": "string" },
+        "message": { "type": "string" },
+        "context": {
+          "type": "object",
+          "description": "Additional context (relationship_id, order_id, etc.)"
+        },
+        "original_message": {
+          "type": "object",
+          "description": "The failed message that caused this alert"
+        },
+        "created_at_ms": { "type": "integer" }
+      },
+      "additionalProperties": false
+    }
+  },
+
+  "streams": {
+    "leader.delta.v1": {
+      "producer": "chain_watcher",
+      "consumers": ["portfolio_engine"],
+      "message": { "$ref": "#/definitions/LeaderDeltaV1" }
+    },
+    "portfolio.rebalance_plan.v1": {
+      "producer": "portfolio_engine",
+      "consumers": ["execution_engine"],
+      "message": { "$ref": "#/definitions/RebalancePlanV1" }
+    },
+    "execution.order_intent.v1": {
+      "producer": "execution_engine",
+      "consumers": ["order_router"],
+      "message": { "$ref": "#/definitions/OrderIntentV1" }
+    },
+    "execution.order_submit_result.v1": {
+      "producer": "order_router",
+      "consumers": ["portfolio_engine", "api"],
+      "message": { "$ref": "#/definitions/OrderSubmitResultV1" }
+    },
+    "execution.fill_event.v1": {
+      "producer": "clob_ws",
+      "consumers": ["order_router", "portfolio_engine"],
+      "message": { "$ref": "#/definitions/FillEventV1" }
+    },
+    "system.alert.v1": {
+      "producer": "any",
+      "consumers": ["api", "alerting"],
+      "message": { "$ref": "#/definitions/SystemAlertV1" }
+    }
+  }
+}
