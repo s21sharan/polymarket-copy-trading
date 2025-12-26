@@ -10,3 +10,6 @@ anyhow = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
+rust_decimal = { workspace = true }
+async-trait = { workspace = true }
+futures = { workspace = true }

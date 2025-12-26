@@ -156,7 +156,332 @@ All code lives in `polymarket-copy-trading/` (current directory):
 
 ---
 
-## 5) Detailed data flow
+## 5) Shared crate interface specifications
+
+> **Purpose**: Define clear interfaces for each shared crate so developers can work in parallel without blocking each other.
+
+### 5.1 `contracts` crate
+
+**Purpose**: ERC-1155 contract types, event parsing, and address utilities.
+
+**Public API:**
+```rust
+// Address types
+pub type Address = alloy::primitives::Address;
+pub type TokenId = String; // Polymarket token ID format
+
+// ERC-1155 Transfer event
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferEvent {
+    pub operator: Address,
+    pub from: Address,
+    pub to: Address,
+    pub token_id: TokenId,
+    pub value: U256, // Amount transferred
+}
+
+// Event parsing
+pub fn parse_transfer_event(log: &Log) -> Result<TransferEvent, ContractError>;
+
+// Utilities
+pub fn is_erc1155_transfer(log: &Log) -> bool;
+pub fn normalize_address(addr: &str) -> Result<Address, ContractError>;
+```
+
+**Dependencies**: `alloy`, `serde`
+
+---
+
+### 5.2 `chain` crate
+
+**Purpose**: Polygon RPC client wrapper, block/log fetching, WebSocket subscriptions.
+
+**Public API:**
+```rust
+// RPC client trait
+#[async_trait]
+pub trait RpcClient: Send + Sync {
+    async fn get_block_number(&self) -> Result<u64, ChainError>;
+    async fn get_logs(&self, filter: LogFilter) -> Result<Vec<Log>, ChainError>;
+    async fn subscribe_logs(&self, filter: LogFilter) -> Result<LogStream, ChainError>;
+}
+
+// Log filter
+#[derive(Debug, Clone)]
+pub struct LogFilter {
+    pub from_block: Option<u64>,
+    pub to_block: Option<u64>,
+    pub address: Option<Address>,
+    pub topics: Vec<Option<H256>>,
+}
+
+// Log stream (async iterator)
+pub type LogStream = Box<dyn Stream<Item = Result<Log, ChainError>> + Send + Unpin>;
+
+// Factory
+pub fn create_rpc_client(url: &str) -> Result<impl RpcClient, ChainError>;
+```
+
+**Dependencies**: `tokio`, `alloy`, `futures` (for Stream)
+
+---
+
+### 5.3 `clob` crate
+
+**Purpose**: CLOB API message types and client traits.
+
+**Public API:**
+```rust
+// Message types (from Section 8)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderIntentV1 { /* ... */ }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignedOrderV1 { /* ... */ }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrderSubmitResultV1 { /* ... */ }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FillEventV1 { /* ... */ }
+
+// Book data
+#[derive(Debug, Clone)]
+pub struct BookLevel {
+    pub price: Decimal,
+    pub size: Decimal,
+}
+
+#[derive(Debug, Clone)]
+pub struct BookSnapshot {
+    pub token_id: String,
+    pub best_bid: Option<BookLevel>,
+    pub best_ask: Option<BookLevel>,
+    pub timestamp_ms: i64,
+}
+
+// CLOB client trait (for REST API)
+#[async_trait]
+pub trait ClobRestClient: Send + Sync {
+    async fn submit_order(&self, order: &SignedOrderV1) -> Result<OrderSubmitResultV1, ClobError>;
+}
+
+// CLOB WS client trait (for WebSocket)
+#[async_trait]
+pub trait ClobWsClient: Send + Sync {
+    async fn subscribe_book(&self, token_id: &str) -> Result<BookStream, ClobError>;
+    async fn subscribe_fills(&self) -> Result<FillStream, ClobError>;
+}
+
+pub type BookStream = Box<dyn Stream<Item = Result<BookSnapshot, ClobError>> + Send + Unpin>;
+pub type FillStream = Box<dyn Stream<Item = Result<FillEventV1, ClobError>> + Send + Unpin>;
+```
+
+**Dependencies**: `serde`, `async-trait`, `futures` (for Stream), `rust_decimal` (for Decimal)
+
+---
+
+### 5.4 `portfolio` crate
+
+**Purpose**: Position types, delta calculations, proportional scaling.
+
+**Public API:**
+```rust
+// Position
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Position {
+    pub owner_wallet: Address,
+    pub token_id: String,
+    pub balance: Decimal,
+    pub last_block: Option<u64>,
+}
+
+// Delta
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PositionDelta {
+    pub token_id: String,
+    pub market_id: String,
+    pub outcome: Outcome,
+    pub amount_delta: Decimal,
+}
+
+// Proportional scaling inputs
+#[derive(Debug, Clone)]
+pub struct ScalingInputs {
+    pub follower_allocation_usdc: Decimal,
+    pub leader_reference_usdc: Decimal,
+    pub leader_positions: Vec<Position>,
+    pub follower_positions: Vec<Position>,
+    pub min_trade_size: Decimal,
+}
+
+// Proportional scaling result
+#[derive(Debug, Clone)]
+pub struct ScalingResult {
+    pub scale: Decimal,
+    pub target_deltas: Vec<PositionDelta>,
+}
+
+// Main function
+pub fn compute_proportional_scaling(inputs: ScalingInputs) -> Result<ScalingResult, PortfolioError>;
+
+// Outcome enum
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum Outcome {
+    Yes,
+    No,
+    Other,
+}
+```
+
+**Dependencies**: `serde`, `rust_decimal` (for Decimal), `alloy` (for Address)
+
+---
+
+### 5.5 `risk` crate
+
+**Purpose**: Risk check types and validation logic.
+
+**Public API:**
+```rust
+// Risk check context
+#[derive(Debug, Clone)]
+pub struct RiskCheckContext {
+    pub relationship_id: Uuid,
+    pub relationship_status: RelationshipStatus,
+    pub session_key_valid: bool,
+    pub current_exposure_per_market: HashMap<String, Decimal>,
+    pub current_total_exposure: Decimal,
+    pub daily_realized_pnl: Decimal,
+    pub market_liquidity: Decimal,
+}
+
+// Risk limits
+#[derive(Debug, Clone)]
+pub struct RiskLimits {
+    pub max_per_market_usdc: Decimal,
+    pub max_total_exposure_usdc: Decimal,
+    pub max_daily_loss_usdc: Decimal,
+    pub min_liquidity_usdc: Decimal,
+}
+
+// Risk check result
+#[derive(Debug, Clone)]
+pub enum RiskCheckResult {
+    Approved,
+    Rejected { reason: String },
+}
+
+// Main function
+pub fn check_risk(
+    context: &RiskCheckContext,
+    limits: &RiskLimits,
+    proposed_delta: &PositionDelta,
+) -> Result<RiskCheckResult, RiskError>;
+
+// Status enum
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum RelationshipStatus {
+    Active,
+    Paused,
+    Stopped,
+}
+```
+
+**Dependencies**: `serde`, `rust_decimal`, `uuid`, `std::collections::HashMap`
+
+---
+
+### 5.6 `signing` crate
+
+**Purpose**: Session key types, policy validation, signing traits.
+
+**Public API:**
+```rust
+// Session key
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionKey {
+    pub id: Uuid,
+    pub follower_wallet_id: Uuid,
+    pub public_key: String,
+    pub key_handle: String,
+    pub valid_from: DateTime<Utc>,
+    pub valid_until: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub policy_hash: String,
+}
+
+// Session key policy
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionKeyPolicy {
+    pub max_per_market_usdc: Decimal,
+    pub max_total_exposure_usdc: Decimal,
+    pub max_daily_loss_usdc: Decimal,
+    pub allowed_operations: Vec<String>,
+    pub expiry_days: u32,
+}
+
+// Policy validation
+pub fn validate_policy_hash(policy: &SessionKeyPolicy, hash: &str) -> Result<bool, SigningError>;
+pub fn compute_policy_hash(policy: &SessionKeyPolicy) -> String;
+
+// Signing trait
+#[async_trait]
+pub trait Signer: Send + Sync {
+    async fn sign_typed_data(
+        &self,
+        key_id: &Uuid,
+        typed_data: &TypedData,
+    ) -> Result<Signature, SigningError>;
+    
+    async fn validate_key(&self, key_id: &Uuid) -> Result<SessionKey, SigningError>;
+}
+
+// Typed data (EIP-712)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypedData {
+    pub domain: serde_json::Value,
+    pub types: serde_json::Value,
+    pub message: serde_json::Value,
+}
+
+// Signature
+pub type Signature = String; // Hex-encoded signature
+```
+
+**Dependencies**: `serde`, `async-trait`, `uuid`, `chrono`, `rust_decimal`, `alloy` (for EIP-712)
+
+---
+
+### 5.7 Implementation notes
+
+**Common patterns:**
+- All crates use `Result<T, E>` for error handling
+- Error types should implement `std::error::Error` and use `thiserror`
+- Use `Decimal` from `rust_decimal` for financial calculations (never `f64`)
+- Use `Uuid` for IDs
+- Use `Address` from `alloy` for Ethereum addresses
+- All async traits use `async-trait` macro
+
+**Error types:**
+Each crate should define its own error type:
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum ContractError {
+    #[error("Invalid address: {0}")]
+    InvalidAddress(String),
+    // ...
+}
+```
+
+**Serialization:**
+- All message types implement `Serialize` and `Deserialize`
+- Use `serde_json` for JSON serialization
+- Use snake_case for JSON field names
+
+---
+
+## 6) Detailed data flow
 
 ### 5.1 Normal fast path
 1. Leader changes position (ERC-1155 transfer)
@@ -174,7 +499,7 @@ All code lives in `polymarket-copy-trading/` (current directory):
 
 ---
 
-## 6) Contracts + stream semantics
+## 7) Contracts + stream semantics
 
 ### Redis Streams topics
 1. `leader.delta.v1`
@@ -191,7 +516,7 @@ All code lives in `polymarket-copy-trading/` (current directory):
 
 ---
 
-## 7) Message contracts
+## 8) Message contracts
 
 ### LeaderDeltaV1
 Idempotency key: `{tx_hash}:{log_index}`
@@ -294,7 +619,7 @@ Idempotency key: `{tx_hash}:{log_index}`
 
 ---
 
-## 8) Algorithms (clear, step-by-step)
+## 9) Algorithms (clear, step-by-step)
 
 ### 8.1 Proportional scaling (Portfolio Engine)
 Inputs:
@@ -338,7 +663,7 @@ Reject if:
 
 ---
 
-## 9) Service implementations (what each team codes)
+## 10) Service implementations (what each team codes)
 
 ### API (Axum)
 Endpoints (MVP):
@@ -405,7 +730,7 @@ stateDiagram-v2
 
 ---
 
-## 10) Database hosting
+## 11) Database hosting
 
 ### Postgres: Supabase (direct Postgres connections)
 
@@ -444,7 +769,7 @@ stateDiagram-v2
 
 ---
 
-## 11) Postgres schema (DDL)
+## 12) Postgres schema (DDL)
 
 > Copy/paste runnable. Uses numeric for precision and unique constraints for idempotency.
 
@@ -713,7 +1038,7 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ---
 
-## 12) Sequence diagram (setup)
+## 13) Sequence diagram (setup)
 
 ```mermaid
 sequenceDiagram
@@ -743,12 +1068,12 @@ sequenceDiagram
 
 ---
 
-## 13) Latency targets
+## 14) Latency targets
 - observed delta → submitted order: **< 1.5s p95** (market dependent)
 
 ---
 
-## 14) Quick mental model
+## 15) Quick mental model
 - Chain Watcher: **what changed**
 - Portfolio Engine: **what follower should hold**
 - Execution Engine: **how to trade**
@@ -757,7 +1082,7 @@ sequenceDiagram
 
 ---
 
-## 15) Tech stack decision
+## 16) Tech stack decision
 
 ### Decision: **Rust-first backend, TypeScript for frontend**
 
@@ -787,7 +1112,7 @@ sequenceDiagram
 
 ---
 
-## 16) Build order (sequential dependencies)
+## 17) Build order (sequential dependencies)
 
 ### Phase 0: Foundation
 **Must complete before anything else:**
@@ -798,7 +1123,7 @@ sequenceDiagram
    - Services: `services/{api,chain_watcher,portfolio_engine,execution_engine,order_router,signer,clob_ws,reconciler}`
    - Workspace `Cargo.toml` at root
 
-1. **Database schema** (Postgres DDL from section 11)
+1. **Database schema** (Postgres DDL from section 12)
    - Run migrations, verify constraints
    - Set up connection pooling config
    - Use `DATABASE_URL_DIRECT` (port 5432) for migrations
@@ -939,7 +1264,7 @@ sequenceDiagram
 
 ---
 
-## 17) Parallel development plan (Henry + Sharan)
+## 18) Parallel development plan (Henry + Sharan)
 
 ### Strategy: **Split by data flow layers**
 
@@ -963,8 +1288,8 @@ This minimizes blocking dependencies while maintaining clear integration points.
 
 **Integration points:**
 - Must agree on Redis stream message formats (section 7) with Developer 2
-- Must agree on shared crate APIs (section 4) with Developer 2
-- Database schema (section 11) is shared but Developer 1 writes to `leader_deltas`, `rebalance_plans`, `positions`
+- Must agree on shared crate APIs (section 5) with Developer 2
+- Database schema (section 12) is shared but Developer 1 writes to `leader_deltas`, `rebalance_plans`, `positions`
 
 **Can work independently once:**
 - Database schema is defined

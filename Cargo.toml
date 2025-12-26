@@ -59,4 +59,11 @@ tower-http = { version = "0.5", features = ["cors"] }
 uuid = { version = "1.6", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 dotenv = "0.15"
+rust_decimal = { version = "1.33", features = ["serde-with-str"] }
+
+# Async traits
+async-trait = "0.1"
+
+# Streams
+futures = "0.3"
 
