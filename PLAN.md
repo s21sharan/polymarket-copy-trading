@@ -1038,7 +1038,9 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ---
 
-## 13) Sequence diagram (setup)
+## 13) Sequence diagrams
+
+### 13.1 Setup flow (one-time)
 
 ```mermaid
 sequenceDiagram
@@ -1064,6 +1066,85 @@ sequenceDiagram
   UI->>API: POST /copy/{id}/activate (proof)
   API->>PG: set ACTIVE
   API-->>UI: ACTIVE
+```
+
+### 13.2 Order flow (per leader trade)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant L as Leader Wallet
+  participant RPC as Polygon RPC
+  participant CW as Chain Watcher
+  participant RD as Redis Streams
+  participant PE as Portfolio Engine
+  participant EE as Execution Engine
+  participant OR as Order Router
+  participant SG as Signer
+  participant CLOB as Polymarket CLOB
+  participant PG as Postgres
+
+  Note over L,CLOB: Leader makes a trade on Polymarket
+
+  L->>RPC: ERC-1155 Transfer (position change)
+  RPC-->>CW: WebSocket log event
+
+  Note over CW: Parse TransferEvent, build LeaderDeltaV1
+
+  CW->>PG: INSERT leader_deltas (tx_hash, log_index)
+  CW->>RD: XADD leader.delta.v1 {LeaderDeltaV1}
+
+  Note over PE: Consume delta, compute rebalance plan
+
+  RD-->>PE: XREADGROUP leader.delta.v1
+  PE->>PG: SELECT follower positions, relationship
+  PE->>PE: Compute scaled target positions
+  PE->>PG: INSERT rebalance_plans
+  PE->>RD: XADD portfolio.rebalance_plan.v1 {RebalancePlanV1}
+  PE->>RD: XACK leader.delta.v1
+
+  Note over EE: Consume plan, run risk checks, generate intent
+
+  RD-->>EE: XREADGROUP portfolio.rebalance_plan.v1
+  EE->>RD: GET book:cache:{token_id} (best bid/ask)
+  EE->>PG: SELECT risk limits, daily_risk
+  EE->>EE: Risk checks (caps, exposure, daily loss)
+
+  alt Risk check passed
+    EE->>RD: XADD execution.order_intent.v1 {OrderIntentV1}
+  else Risk check failed
+    EE->>RD: XADD system.alert.v1 {rejected reason}
+  end
+  EE->>RD: XACK portfolio.rebalance_plan.v1
+
+  Note over OR: Consume intent, sign, submit order
+
+  RD-->>OR: XREADGROUP execution.order_intent.v1
+  OR->>PG: INSERT orders (status=CREATED)
+  OR->>SG: sign_typed_data(session_key_id, order)
+  SG->>PG: SELECT session_keys (validate not expired/revoked)
+  SG-->>OR: SignedOrderV1 (signature)
+  OR->>PG: UPDATE orders SET status=SIGNED
+  OR->>CLOB: POST /order (SignedOrderV1)
+
+  alt Order accepted
+    CLOB-->>OR: 200 OK {exchange_order_id}
+    OR->>PG: UPDATE orders SET status=ACCEPTED
+    OR->>RD: XADD execution.order_submit_result.v1 {ACCEPTED}
+  else Order rejected
+    CLOB-->>OR: 4xx Error
+    OR->>PG: UPDATE orders SET status=REJECTED
+    OR->>RD: XADD execution.order_submit_result.v1 {REJECTED}
+  end
+  OR->>RD: XACK execution.order_intent.v1
+
+  Note over CLOB,OR: Order fills (async via WebSocket)
+
+  CLOB-->>OR: WebSocket fill event
+  OR->>PG: INSERT fills
+  OR->>PG: UPDATE orders SET status=FILLED
+  OR->>PG: UPDATE positions (follower balance)
+  OR->>RD: XADD execution.fill_event.v1 {FillEventV1}
 ```
 
 ---
