@@ -11,6 +11,9 @@ Cargo.lock
 .env.local
 .env.*.local
 
+# Docker volumes (local development)
+docker-compose.override.yml
+
 # IDE
 .vscode/
 .idea/

@@ -1218,9 +1218,12 @@ sequenceDiagram
    - `signing`: session key types, policy validation
 
 3. **Redis setup**
-   - Streams configuration
-   - Consumer group setup
-   - Message serialization (serde)
+   - Local development: `docker-compose up -d redis`
+   - Connection: `redis://localhost:6379` (set `REDIS_URL` in `.env`)
+   - Streams configuration (see `schemas/redis_streams.json`)
+   - Consumer group setup (see `schemas/redis_streams.json`)
+   - Message serialization (serde_json)
+   - Production: Use Upstash Redis or Redis Cloud
 
 **Deliverable**: All services can import shared types; no circular deps.
 
