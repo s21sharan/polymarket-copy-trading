@@ -175,32 +175,96 @@
     "leader.delta.v1": {
       "producer": "chain_watcher",
       "consumers": ["portfolio_engine"],
+      "consumer_groups": {
+        "portfolio_engine": "portfolio_engine_cg"
+      },
       "message": { "$ref": "#/definitions/LeaderDeltaV1" }
     },
     "portfolio.rebalance_plan.v1": {
       "producer": "portfolio_engine",
       "consumers": ["execution_engine"],
+      "consumer_groups": {
+        "execution_engine": "execution_engine_cg"
+      },
       "message": { "$ref": "#/definitions/RebalancePlanV1" }
     },
     "execution.order_intent.v1": {
       "producer": "execution_engine",
       "consumers": ["order_router"],
+      "consumer_groups": {
+        "order_router": "order_router_cg"
+      },
       "message": { "$ref": "#/definitions/OrderIntentV1" }
     },
     "execution.order_submit_result.v1": {
       "producer": "order_router",
       "consumers": ["portfolio_engine", "api"],
+      "consumer_groups": {
+        "portfolio_engine": "portfolio_engine_cg",
+        "api": "api_cg"
+      },
       "message": { "$ref": "#/definitions/OrderSubmitResultV1" }
     },
     "execution.fill_event.v1": {
       "producer": "clob_ws",
       "consumers": ["order_router", "portfolio_engine"],
+      "consumer_groups": {
+        "order_router": "order_router_cg",
+        "portfolio_engine": "portfolio_engine_cg"
+      },
       "message": { "$ref": "#/definitions/FillEventV1" }
     },
     "system.alert.v1": {
       "producer": "any",
       "consumers": ["api", "alerting"],
+      "consumer_groups": {
+        "api": "api_cg",
+        "alerting": "alerting_cg"
+      },
       "message": { "$ref": "#/definitions/SystemAlertV1" }
+    }
+  },
+
+  "cache_keys": {
+    "position": {
+      "format": "position:{wallet_address}:{token_id}",
+      "type": "hash",
+      "description": "Cached position data for a wallet/token pair",
+      "fields": {
+        "balance": { "type": "string", "description": "Decimal string" },
+        "last_block": { "type": "string", "description": "Block number as string" },
+        "updated_at": { "type": "string", "description": "ISO 8601 timestamp" }
+      },
+      "ttl": null,
+      "example": "position:0x1234...abcd:pm_token_987"
+    },
+    "book": {
+      "format": "book:{token_id}",
+      "type": "hash",
+      "description": "Cached order book data for a token",
+      "fields": {
+        "best_bid_price": { "type": "string", "description": "Decimal string" },
+        "best_bid_size": { "type": "string", "description": "Decimal string" },
+        "best_ask_price": { "type": "string", "description": "Decimal string" },
+        "best_ask_size": { "type": "string", "description": "Decimal string" },
+        "timestamp_ms": { "type": "string", "description": "Unix timestamp in milliseconds" }
+      },
+      "ttl": 2,
+      "description_ttl": "Stale if older than 2 seconds",
+      "example": "book:pm_token_987"
+    },
+    "daily_risk": {
+      "format": "daily_risk:{relationship_id}:{date}",
+      "type": "hash",
+      "description": "Cached daily risk metrics (date format: YYYY-MM-DD)",
+      "fields": {
+        "realized_pnl_usdc": { "type": "string", "description": "Decimal string" },
+        "fees_usdc": { "type": "string", "description": "Decimal string" },
+        "notional_traded_usdc": { "type": "string", "description": "Decimal string" }
+      },
+      "ttl": 86400,
+      "description_ttl": "24 hours (expires at end of day)",
+      "example": "daily_risk:550e8400-e29b-41d4-a716-446655440000:2024-01-15"
     }
   }
 }
