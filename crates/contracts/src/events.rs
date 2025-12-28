@@ -1,9 +1,19 @@
 //! ERC-1155 event types for transfer events.
 
-use alloy::primitives::U256;
+use alloy::primitives::{b256, B256, U256};
 use serde::{Deserialize, Serialize};
 
 use crate::types::{Address, TokenId};
+
+/// ERC-1155 TransferSingle event signature.
+/// keccak256("TransferSingle(address,address,address,uint256,uint256)")
+pub const TRANSFER_SINGLE_SIGNATURE: B256 =
+    b256!("c3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62");
+
+/// ERC-1155 TransferBatch event signature.
+/// keccak256("TransferBatch(address,address,address,uint256[],uint256[])")
+pub const TRANSFER_BATCH_SIGNATURE: B256 =
+    b256!("4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb");
 
 /// ERC-1155 TransferSingle event.
 ///
@@ -165,5 +175,34 @@ mod tests {
         let cloned = event.clone();
         assert_eq!(cloned.token_ids, event.token_ids);
         assert_eq!(cloned.values, event.values);
+    }
+
+    #[test]
+    fn test_transfer_single_signature() {
+        // keccak256("TransferSingle(address,address,address,uint256,uint256)")
+        assert_eq!(
+            format!("{}", TRANSFER_SINGLE_SIGNATURE),
+            "0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62"
+        );
+    }
+
+    #[test]
+    fn test_transfer_batch_signature() {
+        // keccak256("TransferBatch(address,address,address,uint256[],uint256[])")
+        assert_eq!(
+            format!("{}", TRANSFER_BATCH_SIGNATURE),
+            "0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb"
+        );
+    }
+
+    #[test]
+    fn test_signatures_are_different() {
+        assert_ne!(TRANSFER_SINGLE_SIGNATURE, TRANSFER_BATCH_SIGNATURE);
+    }
+
+    #[test]
+    fn test_signature_is_32_bytes() {
+        assert_eq!(TRANSFER_SINGLE_SIGNATURE.len(), 32);
+        assert_eq!(TRANSFER_BATCH_SIGNATURE.len(), 32);
     }
 }

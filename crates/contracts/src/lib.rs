@@ -7,7 +7,9 @@ mod events;
 mod types;
 
 pub use error::ContractError;
-pub use events::{TransferBatchEvent, TransferSingleEvent};
+pub use events::{
+    TransferBatchEvent, TransferSingleEvent, TRANSFER_BATCH_SIGNATURE, TRANSFER_SINGLE_SIGNATURE,
+};
 pub use types::{normalize_address, Address, TokenId};
 
 // Re-export commonly used alloy types
