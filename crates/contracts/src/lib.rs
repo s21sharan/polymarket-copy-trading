@@ -4,13 +4,15 @@
 
 mod error;
 mod events;
+mod parser;
 mod types;
 
 pub use error::ContractError;
 pub use events::{
     TransferBatchEvent, TransferSingleEvent, TRANSFER_BATCH_SIGNATURE, TRANSFER_SINGLE_SIGNATURE,
 };
+pub use parser::{is_erc1155_transfer, is_transfer_batch, is_transfer_single};
 pub use types::{normalize_address, Address, TokenId};
 
 // Re-export commonly used alloy types
-pub use alloy::primitives::{Bytes, U256, B256};
+pub use alloy::primitives::{Bytes, Log, B256, U256};
