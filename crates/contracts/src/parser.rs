@@ -539,4 +539,163 @@ mod tests {
         let events = parse_transfer_event(&log).unwrap();
         assert_eq!(events.len(), 0);
     }
+
+    // ==================== Step 7: Integration tests with real Polymarket data ====================
+
+    /// Integration test using real data from Polymarket CTF Exchange on Polygon.
+    /// Transaction: 0x2764fb679f9b28c73b7161f5ffe4f053db3f0253e0490f3faffa2cd7e5751fe4
+    /// Contract: 0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E (Polymarket CTF Exchange)
+    #[test]
+    fn test_parse_real_polymarket_transfer_single() {
+        use alloy::primitives::{address, b256};
+
+        // Real TransferSingle event from Polymarket
+        // Topics:
+        //   0: 0xc3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62 (signature)
+        //   1: 0x0000000000000000000000004bfb41d5b3570defd03c39a9a4d8de6bd8b8982e (operator)
+        //   2: 0x0000000000000000000000004bfb41d5b3570defd03c39a9a4d8de6bd8b8982e (from)
+        //   3: 0x00000000000000000000000035c0732e069faea97c11aa9cab045562eaab81d6 (to)
+        // Data:
+        //   token_id: 0x81b65522e51db9c5374fde5b4137edddbc98cf2aca4c64a09a05583233e6598f
+        //   value: 0x0000000000000000000000000000000000000000000000000000000043f30500
+
+        let ctf_exchange = address!("4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E");
+        let recipient = address!("35C0732e069fAEA97c11aA9cAb045562Eaab81d6");
+
+        // token_id as B256 (this is the actual on-chain token ID)
+        let token_id_b256 =
+            b256!("81b65522e51db9c5374fde5b4137edddbc98cf2aca4c64a09a05583233e6598f");
+
+        // Construct the log data: token_id (32 bytes) + value (32 bytes)
+        let mut data = Vec::new();
+        data.extend_from_slice(token_id_b256.as_slice());
+        // value: 1140000000 (0x43f30500)
+        data.extend_from_slice(&U256::from(1140000000u64).to_be_bytes::<32>());
+
+        let log = Log {
+            address: ctf_exchange,
+            data: alloy::primitives::LogData::new(
+                vec![
+                    TRANSFER_SINGLE_SIGNATURE,
+                    B256::left_padding_from(ctf_exchange.as_slice()),
+                    B256::left_padding_from(ctf_exchange.as_slice()),
+                    B256::left_padding_from(recipient.as_slice()),
+                ],
+                Bytes::from(data),
+            )
+            .unwrap(),
+        };
+
+        // Parse the event
+        let event = parse_transfer_single(&log).unwrap();
+
+        // Verify parsed values match expected
+        assert_eq!(event.operator, ctf_exchange);
+        assert_eq!(event.from, ctf_exchange);
+        assert_eq!(event.to, recipient);
+        // Token ID as decimal string (this is a very large uint256)
+        assert_eq!(
+            event.token_id,
+            "58670511222237437150810312030727137317904629401680594753026701991201571494287"
+        );
+        assert_eq!(event.value, U256::from(1140000000u64));
+
+        // Also test via unified parse_transfer_event
+        let events = parse_transfer_event(&log).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].token_id, event.token_id);
+    }
+
+    /// Integration test using real TransferBatch data from Polymarket.
+    /// Transaction: 0xe8fc0ab3696f3f9503100028f9661d6f8ca3c55417cb6f1fb55ec16ad89461dc
+    /// Contract: 0x4D97DCd97eC945f40cF65F87097ACe5EA0476045 (Polymarket Conditional Tokens)
+    #[test]
+    fn test_parse_real_polymarket_transfer_batch() {
+        use alloy::primitives::{address, b256};
+
+        // Real TransferBatch event - minting 2 conditional tokens
+        // Topics:
+        //   0: 0x4a39dc06d4c0dbc64b70af90fd698a233a518aa5d07e595d983b8c0526c8f7fb (signature)
+        //   1: 0x0000000000000000000000004bfb41d5b3570defd03c39a9a4d8de6bd8b8982e (operator)
+        //   2: 0x0000000000000000000000000000000000000000000000000000000000000000 (from = null/mint)
+        //   3: 0x0000000000000000000000004bfb41d5b3570defd03c39a9a4d8de6bd8b8982e (to)
+
+        let conditional_tokens = address!("4D97DCd97eC945f40cF65F87097ACe5EA0476045");
+        let ctf_exchange = address!("4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E");
+
+        // Token IDs from the real transaction
+        let token_id_1 =
+            b256!("ed96cbab20d2047757c396c41424c968792d3604aa7c03f2d8baf3f6e08e5400");
+        let token_id_2 =
+            b256!("babcb4ac0910fe7d97d91044baf81da86b53f5b240ba87e3ff99bdc96a60a618");
+
+        // Construct ABI-encoded data for batch transfer:
+        // offset to ids array (64) + offset to values array (160) +
+        // ids array (length=2 + 2 items) + values array (length=2 + 2 items)
+        let mut data = Vec::new();
+        // Offset to ids array: 64 bytes
+        data.extend_from_slice(&U256::from(64).to_be_bytes::<32>());
+        // Offset to values array: 160 bytes
+        data.extend_from_slice(&U256::from(160).to_be_bytes::<32>());
+        // ids array length: 2
+        data.extend_from_slice(&U256::from(2).to_be_bytes::<32>());
+        // ids[0]
+        data.extend_from_slice(token_id_1.as_slice());
+        // ids[1]
+        data.extend_from_slice(token_id_2.as_slice());
+        // values array length: 2
+        data.extend_from_slice(&U256::from(2).to_be_bytes::<32>());
+        // values[0]: 1000000000 (1 USDC worth)
+        data.extend_from_slice(&U256::from(1000000000u64).to_be_bytes::<32>());
+        // values[1]: 1000000000 (1 USDC worth)
+        data.extend_from_slice(&U256::from(1000000000u64).to_be_bytes::<32>());
+
+        let log = Log {
+            address: conditional_tokens,
+            data: alloy::primitives::LogData::new(
+                vec![
+                    TRANSFER_BATCH_SIGNATURE,
+                    B256::left_padding_from(ctf_exchange.as_slice()),
+                    B256::ZERO, // from = null address (mint)
+                    B256::left_padding_from(ctf_exchange.as_slice()),
+                ],
+                Bytes::from(data),
+            )
+            .unwrap(),
+        };
+
+        // Parse the batch event
+        let batch_event = parse_transfer_batch(&log).unwrap();
+
+        // Verify parsed values
+        assert_eq!(batch_event.operator, ctf_exchange);
+        assert_eq!(batch_event.from, Address::ZERO); // Mint from null
+        assert_eq!(batch_event.to, ctf_exchange);
+        assert_eq!(batch_event.token_ids.len(), 2);
+        assert_eq!(batch_event.values.len(), 2);
+        assert_eq!(batch_event.values[0], U256::from(1000000000u64));
+        assert_eq!(batch_event.values[1], U256::from(1000000000u64));
+
+        // Test via unified parse_transfer_event (should flatten to 2 events)
+        let events = parse_transfer_event(&log).unwrap();
+        assert_eq!(events.len(), 2);
+
+        // First flattened event
+        assert_eq!(events[0].operator, ctf_exchange);
+        assert_eq!(events[0].from, Address::ZERO);
+        assert_eq!(events[0].to, ctf_exchange);
+        assert_eq!(events[0].value, U256::from(1000000000u64));
+
+        // Second flattened event
+        assert_eq!(events[1].operator, ctf_exchange);
+        assert_eq!(events[1].from, Address::ZERO);
+        assert_eq!(events[1].to, ctf_exchange);
+        assert_eq!(events[1].value, U256::from(1000000000u64));
+
+        // Token IDs should be the decimal representations
+        let expected_token_id_1 = U256::from_be_slice(token_id_1.as_slice()).to_string();
+        let expected_token_id_2 = U256::from_be_slice(token_id_2.as_slice()).to_string();
+        assert_eq!(events[0].token_id, expected_token_id_1);
+        assert_eq!(events[1].token_id, expected_token_id_2);
+    }
 }
