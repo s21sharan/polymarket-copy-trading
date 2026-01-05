@@ -377,14 +377,14 @@ crates/contracts/
 
 ## Checklist
 
-- [ ] Step 1: Error types
-- [ ] Step 2: Address types & normalize_address()
-- [ ] Step 3: Event structs with serde
-- [ ] Step 4: Event signatures
-- [ ] Step 5: Log detection (is_* functions)
-- [ ] Step 6: Event parsing
-- [ ] Step 7: Integration test with real data
-- [ ] Step 8: Re-exports & docs
+- [x] Step 1: Error types
+- [x] Step 2: Address types & normalize_address()
+- [x] Step 3: Event structs with serde
+- [x] Step 4: Event signatures
+- [x] Step 5: Log detection (is_* functions)
+- [x] Step 6: Event parsing
+- [x] Step 7: Integration test with real data
+- [x] Step 8: Re-exports & docs
 
 ---
 
