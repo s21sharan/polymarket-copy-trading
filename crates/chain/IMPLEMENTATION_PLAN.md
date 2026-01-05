@@ -1131,15 +1131,15 @@ mod tests {
 
 ## Checklist
 
-- [ ] Step 1: Error types (`ChainError`)
-- [ ] Step 2: Log filter types (`LogFilter`, `BlockId`)
-- [ ] Step 3: RPC client trait (`RpcClient`, `MockRpcClient`)
-- [ ] Step 4: Alloy provider implementation (`AlloyRpcClient`)
-- [ ] Step 5: WebSocket subscription support
-- [ ] Step 6: Factory function & convenience methods
-- [ ] Step 7: Integration with contracts crate
-- [ ] Step 8: Re-exports & documentation
-- [ ] Step 9: Integration tests (HTTP + WebSocket)
+- [x] Step 1: Error types (`ChainError`)
+- [x] Step 2: Log filter types (`LogFilter`, `BlockId`)
+- [x] Step 3: RPC client trait (`RpcClient`, `MockRpcClient`)
+- [x] Step 4: Alloy provider implementation (`AlloyRpcClient`)
+- [x] Step 5: WebSocket subscription support
+- [x] Step 6: Factory function & convenience methods
+- [x] Step 7: Integration with contracts crate
+- [x] Step 8: Re-exports & documentation
+- [x] Step 9: Integration tests (HTTP + WebSocket)
 
 ---
 

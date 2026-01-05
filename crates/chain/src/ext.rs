@@ -200,6 +200,7 @@ mod tests {
     #[test]
     fn test_public_api_accessible() {
         // Verify all public items are accessible from crate root
+        #[allow(unused_imports)]
         use crate::{
             // Core traits and types
             ChainError, LogFilter, BlockId, RpcClient, RpcClientExt, LogStream, MockRpcClient,
