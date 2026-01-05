@@ -15,9 +15,6 @@ use rust_decimal::Decimal;
 /// Polymarket Conditional Tokens contract address on Polygon (ERC-1155 transfers).
 const CONDITIONAL_TOKENS: &str = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045";
 
-/// Polymarket CTF Exchange contract address (order fills, not ERC-1155 transfers).
-const POLYMARKET_CTF: &str = "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E";
-
 /// Public Polygon RPC endpoint.
 const POLYGON_RPC: &str = "https://polygon-rpc.com";
 
