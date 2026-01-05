@@ -198,6 +198,25 @@ mod tests {
     }
 
     #[test]
+    fn test_public_api_accessible() {
+        // Verify all public items are accessible from crate root
+        use crate::{
+            // Core traits and types
+            ChainError, LogFilter, BlockId, RpcClient, RpcClientExt, LogStream, MockRpcClient,
+            // Provider implementations
+            AlloyRpcClient, WsRpcClient, RpcClientType, create_rpc_client, is_websocket_url,
+            // Re-exported alloy types
+            Address, B256, Log,
+        };
+
+        // Verify types can be created
+        let _ = LogFilter::new();
+        let _ = BlockId::Latest;
+        assert!(!is_websocket_url("https://example.com"));
+        assert!(is_websocket_url("wss://example.com"));
+    }
+
+    #[test]
     fn test_log_sorting() {
         let log1 = create_mock_log_with_block(100, 0, 0);
         let log2 = create_mock_log_with_block(100, 0, 1);
