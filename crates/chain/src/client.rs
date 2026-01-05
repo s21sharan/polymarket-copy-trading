@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use futures::Stream;
 use std::pin::Pin;
 
-use alloy::primitives::Log;
+use alloy::rpc::types::Log;
 
 use crate::error::ChainError;
 use crate::types::LogFilter;
@@ -70,12 +70,21 @@ mod tests {
     use alloy::primitives::{Address, Bytes, B256};
 
     fn create_mock_log() -> Log {
-        Log::new(
-            Address::ZERO,
-            vec![B256::ZERO],
-            Bytes::new(),
-        )
-        .expect("failed to create log")
+        Log {
+            inner: alloy::primitives::Log::new(
+                Address::ZERO,
+                vec![B256::ZERO],
+                Bytes::new(),
+            )
+            .expect("failed to create log"),
+            block_hash: None,
+            block_number: None,
+            block_timestamp: None,
+            transaction_hash: None,
+            transaction_index: None,
+            log_index: None,
+            removed: false,
+        }
     }
 
     #[tokio::test]

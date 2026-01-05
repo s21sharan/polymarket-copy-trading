@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use std::sync::Arc;
 
-use alloy::primitives::Log;
+use alloy::rpc::types::Log;
 use alloy::providers::{Provider, ProviderBuilder, RootProvider, WsConnect};
 use alloy::pubsub::PubSubFrontend;
 use alloy::rpc::types::Filter;
@@ -90,17 +90,13 @@ impl RpcClient for AlloyRpcClient {
 
     async fn get_logs(&self, filter: &LogFilter) -> Result<Vec<Log>, ChainError> {
         let alloy_filter = filter.to_alloy_filter();
-        let logs = self
-            .provider
+        self.provider
             .get_logs(&alloy_filter)
             .await
             .map_err(|e| ChainError::Rpc {
                 code: -1,
                 message: e.to_string(),
-            })?;
-
-        // Convert alloy logs to our Log type
-        Ok(logs.into_iter().map(|l| l.inner).collect())
+            })
     }
 
     async fn subscribe_logs(&self, _filter: &LogFilter) -> Result<LogStream, ChainError> {
@@ -152,16 +148,13 @@ impl RpcClient for WsRpcClient {
 
     async fn get_logs(&self, filter: &LogFilter) -> Result<Vec<Log>, ChainError> {
         let alloy_filter = filter.to_alloy_filter();
-        let logs = self
-            .provider
+        self.provider
             .get_logs(&alloy_filter)
             .await
             .map_err(|e| ChainError::Rpc {
                 code: -1,
                 message: e.to_string(),
-            })?;
-
-        Ok(logs.into_iter().map(|l| l.inner).collect())
+            })
     }
 
     async fn subscribe_logs(&self, filter: &LogFilter) -> Result<LogStream, ChainError> {
@@ -173,7 +166,7 @@ impl RpcClient for WsRpcClient {
             .map_err(|e| ChainError::Subscription(e.to_string()))?;
 
         // Convert the subscription into our LogStream type
-        let stream = subscription.into_stream().map(|log| Ok(log.inner));
+        let stream = subscription.into_stream().map(|log| Ok(log));
 
         Ok(Box::pin(stream))
     }
