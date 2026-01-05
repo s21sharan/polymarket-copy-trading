@@ -152,6 +152,51 @@ mod tests {
         let _ = client.get_erc1155_transfers(Address::ZERO, 0, 100).await;
     }
 
+    #[tokio::test]
+    async fn test_fetch_and_parse_erc1155_transfers() {
+        use contracts::{is_erc1155_transfer, parse_transfer_event, TRANSFER_SINGLE_SIGNATURE};
+
+        // Create a mock TransferSingle log
+        let mock_log = Log {
+            inner: alloy::primitives::Log::new(
+                Address::ZERO,
+                vec![
+                    TRANSFER_SINGLE_SIGNATURE,  // topic0: event signature
+                    B256::ZERO,                  // topic1: operator (indexed)
+                    B256::ZERO,                  // topic2: from (indexed)
+                    B256::ZERO,                  // topic3: to (indexed)
+                ],
+                // data: token_id (uint256) + value (uint256)
+                Bytes::from(vec![0u8; 64]),
+            )
+            .unwrap(),
+            block_hash: None,
+            block_number: Some(100),
+            block_timestamp: None,
+            transaction_hash: None,
+            transaction_index: Some(0),
+            log_index: Some(0),
+            removed: false,
+        };
+
+        let client = MockRpcClient::new(1000).with_logs(vec![mock_log.clone()]);
+
+        let logs = client
+            .get_erc1155_transfers(Address::ZERO, 50, 150)
+            .await
+            .unwrap();
+
+        // Verify we got the log
+        assert!(!logs.is_empty());
+
+        // Verify it's recognized as an ERC-1155 transfer
+        assert!(is_erc1155_transfer(&logs[0].inner));
+
+        // Parse the transfer event
+        let events = parse_transfer_event(&logs[0].inner).unwrap();
+        assert_eq!(events.len(), 1);
+    }
+
     #[test]
     fn test_log_sorting() {
         let log1 = create_mock_log_with_block(100, 0, 0);
