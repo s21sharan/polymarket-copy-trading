@@ -1,10 +1,12 @@
 //! Alloy-based RPC client implementation.
 
 use async_trait::async_trait;
+use futures::StreamExt;
 use std::sync::Arc;
 
 use alloy::primitives::Log;
-use alloy::providers::{Provider, ProviderBuilder, RootProvider};
+use alloy::providers::{Provider, ProviderBuilder, RootProvider, WsConnect};
+use alloy::pubsub::PubSubFrontend;
 use alloy::rpc::types::Filter;
 use alloy::transports::http::{Client, Http};
 
@@ -116,21 +118,112 @@ impl RpcClient for AlloyRpcClient {
     }
 }
 
+/// WebSocket-based RPC client for subscriptions.
+pub struct WsRpcClient {
+    provider: Arc<RootProvider<PubSubFrontend>>,
+}
+
+impl WsRpcClient {
+    /// Create a new WebSocket client.
+    pub async fn new(url: &str) -> Result<Self, ChainError> {
+        let ws_connect = WsConnect::new(url);
+        let provider = ProviderBuilder::new()
+            .on_ws(ws_connect)
+            .await
+            .map_err(|e| ChainError::Connection(e.to_string()))?;
+
+        Ok(Self {
+            provider: Arc::new(provider),
+        })
+    }
+}
+
+#[async_trait]
+impl RpcClient for WsRpcClient {
+    async fn get_block_number(&self) -> Result<u64, ChainError> {
+        self.provider
+            .get_block_number()
+            .await
+            .map_err(|e| ChainError::Rpc {
+                code: -1,
+                message: e.to_string(),
+            })
+    }
+
+    async fn get_logs(&self, filter: &LogFilter) -> Result<Vec<Log>, ChainError> {
+        let alloy_filter = filter.to_alloy_filter();
+        let logs = self
+            .provider
+            .get_logs(&alloy_filter)
+            .await
+            .map_err(|e| ChainError::Rpc {
+                code: -1,
+                message: e.to_string(),
+            })?;
+
+        Ok(logs.into_iter().map(|l| l.inner).collect())
+    }
+
+    async fn subscribe_logs(&self, filter: &LogFilter) -> Result<LogStream, ChainError> {
+        let alloy_filter = filter.to_alloy_filter();
+        let subscription = self
+            .provider
+            .subscribe_logs(&alloy_filter)
+            .await
+            .map_err(|e| ChainError::Subscription(e.to_string()))?;
+
+        // Convert the subscription into our LogStream type
+        let stream = subscription.into_stream().map(|log| Ok(log.inner));
+
+        Ok(Box::pin(stream))
+    }
+}
+
 /// Check if URL is a WebSocket URL.
 pub fn is_websocket_url(url: &str) -> bool {
     url.starts_with("wss://") || url.starts_with("ws://")
 }
 
-/// Create an RPC client from URL (HTTP only for now).
-pub async fn create_rpc_client(url: &str) -> Result<AlloyRpcClient, ChainError> {
+/// Unified RPC client that can be either HTTP or WebSocket.
+pub enum RpcClientType {
+    /// HTTP-based client (no subscriptions).
+    Http(AlloyRpcClient),
+    /// WebSocket-based client (supports subscriptions).
+    Ws(WsRpcClient),
+}
+
+#[async_trait]
+impl RpcClient for RpcClientType {
+    async fn get_block_number(&self) -> Result<u64, ChainError> {
+        match self {
+            RpcClientType::Http(c) => c.get_block_number().await,
+            RpcClientType::Ws(c) => c.get_block_number().await,
+        }
+    }
+
+    async fn get_logs(&self, filter: &LogFilter) -> Result<Vec<Log>, ChainError> {
+        match self {
+            RpcClientType::Http(c) => c.get_logs(filter).await,
+            RpcClientType::Ws(c) => c.get_logs(filter).await,
+        }
+    }
+
+    async fn subscribe_logs(&self, filter: &LogFilter) -> Result<LogStream, ChainError> {
+        match self {
+            RpcClientType::Http(c) => c.subscribe_logs(filter).await,
+            RpcClientType::Ws(c) => c.subscribe_logs(filter).await,
+        }
+    }
+}
+
+/// Create an RPC client from URL (auto-detects HTTP vs WebSocket).
+pub async fn create_rpc_client(url: &str) -> Result<RpcClientType, ChainError> {
     if is_websocket_url(url) {
-        // For now, we still create an HTTP-like client for WS URLs
-        // WebSocket will be fully implemented in Step 5
-        Err(ChainError::InvalidUrl(
-            "WebSocket URLs require new_ws (not yet implemented)".to_string(),
-        ))
+        let client = WsRpcClient::new(url).await?;
+        Ok(RpcClientType::Ws(client))
     } else {
-        AlloyRpcClient::new_http(url).await
+        let client = AlloyRpcClient::new_http(url).await?;
+        Ok(RpcClientType::Http(client))
     }
 }
 
@@ -194,9 +287,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_create_rpc_client_ws_url_not_supported() {
-        let result = create_rpc_client("wss://example.com").await;
-        assert!(result.is_err());
+    #[ignore] // Requires network access
+    async fn test_create_rpc_client_ws_url() {
+        // This test requires a live WebSocket endpoint
+        // It's marked as ignored and will be run in integration tests
+        let result = create_rpc_client("wss://polygon-bor-rpc.publicnode.com").await;
+        assert!(result.is_ok());
     }
 
     #[tokio::test]

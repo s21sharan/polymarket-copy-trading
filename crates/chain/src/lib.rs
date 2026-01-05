@@ -9,5 +9,5 @@ mod types;
 
 pub use client::{LogStream, MockRpcClient, RpcClient};
 pub use error::ChainError;
-pub use provider::{create_rpc_client, is_websocket_url, AlloyRpcClient};
+pub use provider::{create_rpc_client, is_websocket_url, AlloyRpcClient, RpcClientType, WsRpcClient};
 pub use types::{BlockId, LogFilter};
