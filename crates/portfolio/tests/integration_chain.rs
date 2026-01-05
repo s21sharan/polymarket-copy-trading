@@ -12,7 +12,10 @@ use portfolio::{
 };
 use rust_decimal::Decimal;
 
-/// Polymarket CTF contract address on Polygon.
+/// Polymarket Conditional Tokens contract address on Polygon (ERC-1155 transfers).
+const CONDITIONAL_TOKENS: &str = "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045";
+
+/// Polymarket CTF Exchange contract address (order fills, not ERC-1155 transfers).
 const POLYMARKET_CTF: &str = "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E";
 
 /// Public Polygon RPC endpoint.
@@ -23,14 +26,15 @@ const POLYGON_RPC: &str = "https://polygon-rpc.com";
 #[ignore = "requires network"]
 async fn test_fetch_logs_and_convert_to_deltas() {
     let client = create_rpc_client(POLYGON_RPC).await.unwrap();
-    let ctf_address = Address::from_str(POLYMARKET_CTF).unwrap();
+    let ctf_address = Address::from_str(CONDITIONAL_TOKENS).unwrap();
 
     // Get current block
     let current_block = client.get_block_number().await.unwrap();
+    println!("Current block: {}", current_block);
 
-    // Query recent logs (small range to avoid RPC limits)
+    // Query recent logs (50 blocks to find some activity)
     let filter = LogFilter::new()
-        .from_block(current_block - 10)
+        .from_block(current_block - 50)
         .to_block(current_block)
         .address(ctf_address)
         .topic0(TRANSFER_SINGLE_SIGNATURE);
@@ -74,7 +78,7 @@ async fn test_fetch_logs_and_convert_to_deltas() {
 #[ignore = "requires network"]
 async fn test_fetch_batch_logs_and_convert() {
     let client = create_rpc_client(POLYGON_RPC).await.unwrap();
-    let ctf_address = Address::from_str(POLYMARKET_CTF).unwrap();
+    let ctf_address = Address::from_str(CONDITIONAL_TOKENS).unwrap();
 
     let current_block = client.get_block_number().await.unwrap();
 
@@ -109,12 +113,12 @@ async fn test_fetch_batch_logs_and_convert() {
 #[ignore = "requires network"]
 async fn test_build_positions_from_logs() {
     let client = create_rpc_client(POLYGON_RPC).await.unwrap();
-    let ctf_address = Address::from_str(POLYMARKET_CTF).unwrap();
+    let ctf_address = Address::from_str(CONDITIONAL_TOKENS).unwrap();
 
     let current_block = client.get_block_number().await.unwrap();
 
     let filter = LogFilter::new()
-        .from_block(current_block - 10)
+        .from_block(current_block - 50)
         .to_block(current_block)
         .address(ctf_address)
         .topic0(TRANSFER_SINGLE_SIGNATURE);
@@ -164,12 +168,12 @@ async fn test_build_positions_from_logs() {
 #[ignore = "requires network"]
 async fn test_u256_conversion_real_values() {
     let client = create_rpc_client(POLYGON_RPC).await.unwrap();
-    let ctf_address = Address::from_str(POLYMARKET_CTF).unwrap();
+    let ctf_address = Address::from_str(CONDITIONAL_TOKENS).unwrap();
 
     let current_block = client.get_block_number().await.unwrap();
 
     let filter = LogFilter::new()
-        .from_block(current_block - 10)
+        .from_block(current_block - 50)
         .to_block(current_block)
         .address(ctf_address)
         .topic0(TRANSFER_SINGLE_SIGNATURE);
@@ -197,12 +201,12 @@ async fn test_full_pipeline() {
     use portfolio::{compute_proportional_scaling, ScalingInputs};
 
     let client = create_rpc_client(POLYGON_RPC).await.unwrap();
-    let ctf_address = Address::from_str(POLYMARKET_CTF).unwrap();
+    let ctf_address = Address::from_str(CONDITIONAL_TOKENS).unwrap();
 
     let current_block = client.get_block_number().await.unwrap();
 
     let filter = LogFilter::new()
-        .from_block(current_block - 10)
+        .from_block(current_block - 50)
         .to_block(current_block)
         .address(ctf_address)
         .topic0(TRANSFER_SINGLE_SIGNATURE);
