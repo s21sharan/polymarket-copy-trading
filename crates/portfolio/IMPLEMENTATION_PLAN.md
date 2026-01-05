@@ -1170,16 +1170,16 @@ crates/portfolio/
 
 ## Checklist
 
-- [ ] Step 1: Error types (`PortfolioError`)
-- [ ] Step 2: Outcome enum
-- [ ] Step 3: Position type
-- [ ] Step 4: PositionDelta type
-- [ ] Step 5: Scaling types (ScalingInputs, ScalingResult)
-- [ ] Step 6: Proportional scaling algorithm
-- [ ] Step 7: Position helpers (is_empty, apply_delta)
-- [ ] Step 8: Integration with contracts crate
-- [ ] Step 9: Integration tests with chain crate
-- [ ] Step 10: Re-exports & documentation
+- [x] Step 1: Error types (`PortfolioError`)
+- [x] Step 2: Outcome enum
+- [x] Step 3: Position type
+- [x] Step 4: PositionDelta type
+- [x] Step 5: Scaling types (ScalingInputs, ScalingResult)
+- [x] Step 6: Proportional scaling algorithm
+- [x] Step 7: Position helpers (is_empty, apply_delta)
+- [x] Step 8: Integration with contracts crate
+- [x] Step 9: Integration tests with chain crate
+- [x] Step 10: Re-exports & documentation
 
 ---
 
