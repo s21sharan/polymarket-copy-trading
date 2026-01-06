@@ -6,4 +6,4 @@ mod error;
 mod types;
 
 pub use error::ClobError;
-pub use types::{OrderStatus, OrderType, Side};
+pub use types::{BookLevel, BookSnapshot, OrderStatus, OrderType, Side};
