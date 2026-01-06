@@ -1363,6 +1363,7 @@ This minimizes blocking dependencies while maintaining clear integration points.
 - Phase 1: Chain Watcher
 - Phase 2: Risk Engine (integrated into Execution Engine)
 - Phase 5: Reconciler
+- Phase 6: Frontend
 
 **Key deliverables:**
 - `LeaderDeltaV1` events flowing into Redis stream
@@ -1389,7 +1390,6 @@ This minimizes blocking dependencies while maintaining clear integration points.
 - Phase 2: Portfolio Engine
 - Phase 3: Execution Engine + Signer + Order Router
 - Phase 4: API Service
-- Phase 6: Frontend (if time permits)
 
 **Key deliverables:**
 - Book data cache in Redis (best bid/ask per token)
@@ -1445,7 +1445,7 @@ This minimizes blocking dependencies while maintaining clear integration points.
 
 **Polish phase:**
 - **Both**: Bug fixes, monitoring, documentation
-- **Henry**: Frontend (if time)
+- **Sharan**: Frontend
 
 ---
 
