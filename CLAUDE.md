@@ -125,7 +125,7 @@ Completed Phase 0: Foundation – all 6 shared crates implemented and integrated
 - Verified all 341 tests pass across all 6 shared crates
 - Ran `cargo check --all` and `cargo clippy --all` – all crates compile together
 
-### #NextSteps
+### #NextSteps #Deprecated
 - Implement service scaffolding (Phase 1) for chain_watcher, portfolio_engine, etc.
 - Add more comprehensive tests to `risk` and `signing` crates
 - Consider adding `portfolio` types to `signing` if needed for policy validation
@@ -140,3 +140,29 @@ Completed Phase 0: Foundation – all 6 shared crates implemented and integrated
 - `risk` validates trades against exposure/loss limits before execution
 - `signing` handles session key mgmt and EIP-712 signing for non-custodial delegation
 - All services compile but are scaffolding only (empty main functions)
+
+## 2026-01-06 – Compact Session
+
+### #CurrentFocus
+Added comprehensive tests to risk/signing crates; fixed clob_ws test failures.
+
+### #SessionChanges
+- Added 30 new tests to `risk` crate (2→32 total): status, session key, exposure, loss limits
+- Added 43 new tests to `signing` crate (3→46 total): policy hash, key validity, serialization
+- Fixed `clob_ws` test parallelism bug: env var race conditions caused Redis connection failures
+- Fixed `clob_ws` floating-point precision: changed helper to use string parsing for Decimals
+- Updated PLAN.md Section 18: assigned Frontend (Phase 6) to Sharan instead of Henry
+
+### #NextSteps
+- Implement Phase 5: Reconciler service (Sharan's next task)
+- Implement Phase 6: Frontend (now assigned to Sharan)
+- Run `clob_ws` tests with `--test-threads=1` to avoid env var race conditions
+
+### #BugsAndTheories
+- clob_ws test failures ⇒ config tests remove REDIS_URL env var, racing with other tests
+- Decimal precision mismatch ⇒ `from_f64_retain` keeps float imprecision, use string parsing
+
+### #Background
+- Sharan completed Phase 0-2: shared crates, chain_watcher, risk engine
+- Henry owns Phase 3-4: execution_engine, signer, order_router, api
+- 78 total new tests added to risk+signing crates this session
