@@ -112,3 +112,31 @@ desired_delta[i] = target_position[i] - current_follower_position[i]
 - Latency target: observed delta → submitted order < 1.5s p95
 - Idempotency key for leader deltas: `{tx_hash}:{log_index}`
 - Orders use FAK (Fill-and-Kill) with 1500ms expiry
+
+## 2026-01-05 – Compact Session
+
+### #CurrentFocus
+Completed Phase 0: Foundation – all 6 shared crates implemented and integrated.
+
+### #SessionChanges
+- Updated `risk` crate to use `portfolio::{Outcome, PositionDelta}` instead of temp duplicates
+- Added `portfolio` dependency to `risk/Cargo.toml`
+- Removed temporary type definitions from `risk/src/lib.rs`
+- Verified all 341 tests pass across all 6 shared crates
+- Ran `cargo check --all` and `cargo clippy --all` – all crates compile together
+
+### #NextSteps
+- Implement service scaffolding (Phase 1) for chain_watcher, portfolio_engine, etc.
+- Add more comprehensive tests to `risk` and `signing` crates
+- Consider adding `portfolio` types to `signing` if needed for policy validation
+
+### #BugsAndTheories
+- Minor clippy warnings in `clob` (derivable_impls) ⇒ can use `#[derive(Default)]` instead
+- Minor clippy warnings in `chain` (redundant_closure, len_zero) ⇒ easy fixes
+- Future-incompat warnings in `redis`/`sqlx-postgres` ⇒ external deps, monitor for updates
+
+### #Background
+- Phase 0 includes: contracts, chain, portfolio, clob, risk, signing
+- `risk` validates trades against exposure/loss limits before execution
+- `signing` handles session key mgmt and EIP-712 signing for non-custodial delegation
+- All services compile but are scaffolding only (empty main functions)
