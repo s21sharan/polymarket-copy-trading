@@ -188,27 +188,27 @@ mod tests {
     // Helper to create a test book update
     fn create_test_book_update(
         asset_id: &str,
-        bids: Vec<(f64, f64)>,
-        asks: Vec<(f64, f64)>,
+        bids: Vec<(&str, &str)>,
+        asks: Vec<(&str, &str)>,
     ) -> WsBookUpdate {
         use rust_decimal::Decimal;
         use std::str::FromStr;
-        
+
         WsBookUpdate {
             asset_id: asset_id.to_string(),
             market: "test_market".to_string(),
             bids: bids
                 .into_iter()
                 .map(|(price, size)| WsBookLevel {
-                    price: Decimal::from_f64_retain(price).unwrap(),
-                    size: Decimal::from_f64_retain(size).unwrap(),
+                    price: Decimal::from_str(price).unwrap(),
+                    size: Decimal::from_str(size).unwrap(),
                 })
                 .collect(),
             asks: asks
                 .into_iter()
                 .map(|(price, size)| WsBookLevel {
-                    price: Decimal::from_f64_retain(price).unwrap(),
-                    size: Decimal::from_f64_retain(size).unwrap(),
+                    price: Decimal::from_str(price).unwrap(),
+                    size: Decimal::from_str(size).unwrap(),
                 })
                 .collect(),
             timestamp: 1700000000000000, // microseconds
@@ -223,7 +223,7 @@ mod tests {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);
 
-        let update = create_test_book_update("token_123", vec![(0.60, 100.0)], vec![(0.65, 150.0)]);
+        let update = create_test_book_update("token_123", vec![("0.60", "100.0")], vec![("0.65", "150.0")]);
 
         // Process update (may fail on Redis, but book state should be updated)
         let _ = cache.process_update(update).await;
@@ -245,11 +245,11 @@ mod tests {
         let cache = BookCache::new(redis);
 
         // Initial update
-        let update1 = create_test_book_update("token_123", vec![(0.60, 100.0)], vec![(0.65, 150.0)]);
+        let update1 = create_test_book_update("token_123", vec![("0.60", "100.0")], vec![("0.65", "150.0")]);
         let _ = cache.process_update(update1).await;
 
         // Incremental update - update existing level
-        let update2 = create_test_book_update("token_123", vec![(0.60, 200.0)], vec![]);
+        let update2 = create_test_book_update("token_123", vec![("0.60", "200.0")], vec![]);
         let _ = cache.process_update(update2).await;
 
         let book = cache.get_book("token_123").await.unwrap();
@@ -265,13 +265,13 @@ mod tests {
         // Initial update with multiple levels
         let update1 = create_test_book_update(
             "token_123",
-            vec![(0.60, 100.0), (0.59, 200.0)],
-            vec![(0.65, 150.0), (0.66, 250.0)],
+            vec![("0.60", "100.0"), ("0.59", "200.0")],
+            vec![("0.65", "150.0"), ("0.66", "250.0")],
         );
         let _ = cache.process_update(update1).await;
 
         // Remove a level by setting size to 0
-        let update2 = create_test_book_update("token_123", vec![(0.60, 0.0)], vec![]);
+        let update2 = create_test_book_update("token_123", vec![("0.60", "0.0")], vec![]);
         let _ = cache.process_update(update2).await;
 
         let book = cache.get_book("token_123").await.unwrap();
@@ -287,8 +287,8 @@ mod tests {
         // Add levels in wrong order
         let update = create_test_book_update(
             "token_123",
-            vec![(0.59, 200.0), (0.60, 100.0)], // Should be sorted descending
-            vec![(0.66, 250.0), (0.65, 150.0)], // Should be sorted ascending
+            vec![("0.59", "200.0"), ("0.60", "100.0")], // Should be sorted descending
+            vec![("0.66", "250.0"), ("0.65", "150.0")], // Should be sorted ascending
         );
         let _ = cache.process_update(update).await;
 
@@ -315,7 +315,7 @@ mod tests {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);
 
-        let update = create_test_book_update("token_123", vec![(0.60, 100.0)], vec![(0.65, 150.0)]);
+        let update = create_test_book_update("token_123", vec![("0.60", "100.0")], vec![("0.65", "150.0")]);
         let _ = cache.process_update(update).await;
 
         let book = cache.get_book("token_123").await.unwrap();
