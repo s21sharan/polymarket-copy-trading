@@ -11,3 +11,5 @@ thiserror = { workspace = true }
 uuid = { workspace = true }
 chrono = { workspace = true }
 rust_decimal = { workspace = true }
+rust_decimal_macros = "1.33"
+portfolio = { path = "../portfolio" }
