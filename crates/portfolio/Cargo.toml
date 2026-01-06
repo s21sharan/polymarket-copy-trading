@@ -12,3 +12,9 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 rust_decimal = { workspace = true }
 alloy = { workspace = true }
+contracts = { path = "../contracts" }
+
+[dev-dependencies]
+rust_decimal_macros = "1.39"
+chain = { path = "../chain" }
+tokio = { workspace = true }
