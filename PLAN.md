@@ -1232,7 +1232,7 @@ sequenceDiagram
 ### Phase 1: Data ingestion
 **Goal**: Get leader position data flowing into the system.
 
-1. **Chain Watcher**
+1. **Chain Watcher** (Sharan)
    - Polygon RPC WebSocket subscription
    - ERC-1155 Transfer event parsing
    - Deduplication by `{tx_hash, log_index}`
@@ -1240,7 +1240,7 @@ sequenceDiagram
    - Persist to `leader_deltas` table
    - Position cache updates in Redis
 
-2. **CLOB WS Client**
+2. **CLOB WS Client** (Henry)
    - WebSocket connection to Polymarket CLOB
    - Book updates → Redis cache (best bid/ask per token)
    - Fill events → stream or cache
@@ -1360,7 +1360,7 @@ This minimizes blocking dependencies while maintaining clear integration points.
 
 **Ownership:**
 - Phase 0: Shared crates (`contracts`, `chain`, `portfolio`, `clob` message types)
-- Phase 1: Chain Watcher + CLOB WS Client
+- Phase 1: Chain Watcher
 - Phase 2: Portfolio Engine
 - Phase 5: Reconciler
 
@@ -1368,7 +1368,6 @@ This minimizes blocking dependencies while maintaining clear integration points.
 - `LeaderDeltaV1` events flowing into Redis stream
 - `RebalancePlanV1` events flowing into Redis stream
 - Position cache in Redis
-- Book data cache in Redis
 
 **Integration points:**
 - Must agree on Redis stream message formats (section 7) with Developer 2
@@ -1386,20 +1385,25 @@ This minimizes blocking dependencies while maintaining clear integration points.
 
 **Ownership:**
 - Phase 0: Shared crates (`risk`, `signing`)
+- Phase 1: CLOB WS Client
 - Phase 3: Execution Engine + Signer + Order Router
 - Phase 4: API Service
 - Phase 6: Frontend (if time permits)
 
 **Key deliverables:**
+- Book data cache in Redis (best bid/ask per token)
+- Fill events from CLOB WebSocket
 - `OrderIntentV1` → `SignedOrderV1` → `OrderSubmitResultV1` flow
 - REST API for relationship management
 - Session key management
 
 **Integration points:**
-- Consumes `RebalancePlanV1` from Redis stream (from Developer 1)
-- Consumes book data from Redis cache (from Developer 1)
+- Produces book data in Redis cache (consumed by Execution Engine in Phase 3)
+- Produces fill events (consumed by Order Router in Phase 3)
+- Consumes `RebalancePlanV1` from Redis stream (from Developer 1, in Phase 3)
 - Writes to `orders`, `fills`, `copy_relationships`, `session_keys` tables
 - Must agree on shared crate APIs with Developer 1
+- Must agree on Redis cache key naming (e.g., `book:cache:{token_id}`) with Developer 1
 
 **Can work independently once:**
 - Database schema is defined
@@ -1418,9 +1422,9 @@ This minimizes blocking dependencies while maintaining clear integration points.
 - **Integration checkpoint**: Review shared crate APIs together, merge to main
 
 **Data ingestion phase:**
-- **Sharan**: Chain Watcher + CLOB WS Client
-- **Henry**: Can start Execution Engine (mocking inputs) OR help with API design
-- **Daily sync**: Verify Redis stream formats match expectations
+- **Sharan**: Chain Watcher (Polygon RPC WebSocket, ERC-1155 parsing, LeaderDeltaV1 emission)
+- **Henry**: CLOB WS Client (Polymarket WebSocket, book updates, fill events)
+- **Daily sync**: Verify Redis stream formats and cache key naming match expectations
 
 **Planning phase:**
 - **Sharan**: Portfolio Engine
