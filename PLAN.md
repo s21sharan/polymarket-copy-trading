@@ -1255,14 +1255,14 @@ sequenceDiagram
 ### Phase 2: Planning & risk
 **Goal**: Compute what follower should do.
 
-1. **Portfolio Engine**
+1. **Portfolio Engine** (Henry)
    - Consume `LeaderDeltaV1` from stream
    - Fetch current follower positions (from cache or DB)
    - Compute `RebalancePlanV1` (proportional scaling algorithm)
    - Emit plan to stream
    - Persist to `rebalance_plans` table
 
-2. **Risk Engine** (integrated into Execution Engine)
+2. **Risk Engine** (Sharan) (integrated into Execution Engine)
    - Relationship status checks
    - Session key validation
    - Exposure caps (per-market, total)
@@ -1361,18 +1361,18 @@ This minimizes blocking dependencies while maintaining clear integration points.
 **Ownership:**
 - Phase 0: Shared crates (`contracts`, `chain`, `portfolio`, `clob` message types)
 - Phase 1: Chain Watcher
-- Phase 2: Portfolio Engine
+- Phase 2: Risk Engine (integrated into Execution Engine)
 - Phase 5: Reconciler
 
 **Key deliverables:**
 - `LeaderDeltaV1` events flowing into Redis stream
-- `RebalancePlanV1` events flowing into Redis stream
+- Risk checking logic ready for Execution Engine integration
 - Position cache in Redis
 
 **Integration points:**
 - Must agree on Redis stream message formats (section 7) with Developer 2
 - Must agree on shared crate APIs (section 5) with Developer 2
-- Database schema (section 12) is shared but Developer 1 writes to `leader_deltas`, `rebalance_plans`, `positions`
+- Database schema (section 12) is shared but Developer 1 writes to `leader_deltas`, `positions`
 
 **Can work independently once:**
 - Database schema is defined
@@ -1386,6 +1386,7 @@ This minimizes blocking dependencies while maintaining clear integration points.
 **Ownership:**
 - Phase 0: Shared crates (`risk`, `signing`)
 - Phase 1: CLOB WS Client
+- Phase 2: Portfolio Engine
 - Phase 3: Execution Engine + Signer + Order Router
 - Phase 4: API Service
 - Phase 6: Frontend (if time permits)
@@ -1393,6 +1394,7 @@ This minimizes blocking dependencies while maintaining clear integration points.
 **Key deliverables:**
 - Book data cache in Redis (best bid/ask per token)
 - Fill events from CLOB WebSocket
+- `RebalancePlanV1` events flowing into Redis stream
 - `OrderIntentV1` → `SignedOrderV1` → `OrderSubmitResultV1` flow
 - REST API for relationship management
 - Session key management
@@ -1400,8 +1402,8 @@ This minimizes blocking dependencies while maintaining clear integration points.
 **Integration points:**
 - Produces book data in Redis cache (consumed by Execution Engine in Phase 3)
 - Produces fill events (consumed by Order Router in Phase 3)
-- Consumes `RebalancePlanV1` from Redis stream (from Developer 1, in Phase 3)
-- Writes to `orders`, `fills`, `copy_relationships`, `session_keys` tables
+- Produces `RebalancePlanV1` to Redis stream (consumed by Execution Engine in Phase 3)
+- Writes to `orders`, `fills`, `copy_relationships`, `session_keys`, `rebalance_plans` tables
 - Must agree on shared crate APIs with Developer 1
 - Must agree on Redis cache key naming (e.g., `book:cache:{token_id}`) with Developer 1
 
@@ -1427,8 +1429,8 @@ This minimizes blocking dependencies while maintaining clear integration points.
 - **Daily sync**: Verify Redis stream formats and cache key naming match expectations
 
 **Planning phase:**
-- **Sharan**: Portfolio Engine
-- **Henry**: Execution Engine (can now consume real `RebalancePlanV1` from Sharan's work)
+- **Sharan**: Risk Engine (prep for Execution Engine integration)
+- **Henry**: Portfolio Engine
 - **Integration checkpoint**: End-to-end test with mocked order submission
 
 **Execution phase:**
@@ -1464,8 +1466,8 @@ This minimizes blocking dependencies while maintaining clear integration points.
 - Developer 2 can help with Chain Watcher if needed
 
 **If Developer 2 is blocked:**
-- Developer 1 can continue building Portfolio Engine
-- Developer 1 can help with Execution Engine if needed
+- Developer 1 can continue building Risk Engine
+- Developer 1 can help with Portfolio Engine if needed
 
 **If shared crate changes needed:**
 - Both developers review together
