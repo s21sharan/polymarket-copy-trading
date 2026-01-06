@@ -1,0 +1,272 @@
+//! Database operations for the Chain Watcher service.
+
+use rust_decimal::Decimal;
+use sqlx::{PgPool, Row};
+use uuid::Uuid;
+
+use crate::error::Result;
+use crate::types::{LeaderDeltaV1, MarketTokenInfo, Outcome};
+
+/// A leader record from the database.
+#[derive(Debug, Clone)]
+pub struct LeaderRecord {
+    pub id: Uuid,
+    pub leader_proxy_addr: String,
+}
+
+/// Load all active leaders from the database.
+pub async fn load_active_leaders(pool: &PgPool) -> Result<Vec<LeaderRecord>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT id, leader_proxy_addr
+        FROM leaders
+        WHERE is_active = true
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let leaders = rows
+        .iter()
+        .map(|row| LeaderRecord {
+            id: row.get("id"),
+            leader_proxy_addr: row.get("leader_proxy_addr"),
+        })
+        .collect();
+
+    Ok(leaders)
+}
+
+/// Get the last processed block number from leader_deltas.
+/// Returns 0 if no deltas have been processed.
+pub async fn get_last_processed_block(pool: &PgPool) -> Result<u64> {
+    let row = sqlx::query(
+        r#"
+        SELECT COALESCE(MAX(block_number), 0) as last_block
+        FROM leader_deltas
+        "#,
+    )
+    .fetch_one(pool)
+    .await?;
+
+    let last_block: i64 = row.get("last_block");
+    Ok(last_block as u64)
+}
+
+/// Check if a delta has already been processed (for deduplication).
+pub async fn is_already_processed(pool: &PgPool, tx_hash: &str, log_index: u64) -> Result<bool> {
+    let row = sqlx::query(
+        r#"
+        SELECT EXISTS(
+            SELECT 1 FROM leader_deltas
+            WHERE tx_hash = $1 AND log_index = $2
+        ) as exists
+        "#,
+    )
+    .bind(tx_hash)
+    .bind(log_index as i32)
+    .fetch_one(pool)
+    .await?;
+
+    let exists: bool = row.get("exists");
+    Ok(exists)
+}
+
+/// Persist a leader delta to the database.
+/// Uses ON CONFLICT DO NOTHING for idempotency.
+/// Returns true if inserted, false if already exists.
+pub async fn persist_leader_delta(pool: &PgPool, delta: &LeaderDeltaV1) -> Result<bool> {
+    let payload = serde_json::to_value(delta)?;
+
+    let result = sqlx::query(
+        r#"
+        INSERT INTO leader_deltas (leader_id, block_number, tx_hash, log_index, payload)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (tx_hash, log_index) DO NOTHING
+        "#,
+    )
+    .bind(delta.leader_id)
+    .bind(delta.block_number as i64)
+    .bind(&delta.tx_hash)
+    .bind(delta.log_index as i32)
+    .bind(&payload)
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected() > 0)
+}
+
+/// Lookup market token info from the database.
+/// Returns None if the token doesn't exist.
+pub async fn lookup_market_token(pool: &PgPool, token_id: &str) -> Result<Option<MarketTokenInfo>> {
+    let row = sqlx::query(
+        r#"
+        SELECT token_id, market_id, outcome::text as outcome
+        FROM market_tokens
+        WHERE token_id = $1
+        "#,
+    )
+    .bind(token_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|r| {
+        let outcome_str: String = r.get("outcome");
+        let outcome = match outcome_str.as_str() {
+            "YES" => Outcome::Yes,
+            "NO" => Outcome::No,
+            _ => Outcome::Other,
+        };
+        MarketTokenInfo {
+            token_id: r.get("token_id"),
+            market_id: r.get("market_id"),
+            outcome,
+        }
+    }))
+}
+
+/// Insert a market if it doesn't exist.
+/// Uses ON CONFLICT DO NOTHING for idempotency.
+pub async fn insert_market_if_not_exists(
+    pool: &PgPool,
+    market_id: &str,
+    question: Option<&str>,
+) -> Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO markets (id, question)
+        VALUES ($1, $2)
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .bind(market_id)
+    .bind(question)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+/// Insert a market token if it doesn't exist.
+/// Uses ON CONFLICT DO NOTHING for idempotency.
+pub async fn insert_market_token_if_not_exists(
+    pool: &PgPool,
+    token_id: &str,
+    market_id: &str,
+    outcome: Outcome,
+) -> Result<()> {
+    let outcome_str = match outcome {
+        Outcome::Yes => "YES",
+        Outcome::No => "NO",
+        Outcome::Other => "OTHER",
+    };
+
+    // Use raw query to handle custom enum type
+    sqlx::query(
+        r#"
+        INSERT INTO market_tokens (token_id, market_id, outcome)
+        VALUES ($1, $2, $3::outcome_type)
+        ON CONFLICT (token_id) DO NOTHING
+        "#,
+    )
+    .bind(token_id)
+    .bind(market_id)
+    .bind(outcome_str)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+/// Upsert a position in the database.
+/// Note: The token_id must exist in market_tokens due to foreign key constraint.
+pub async fn upsert_position(
+    pool: &PgPool,
+    wallet_addr: &str,
+    token_id: &str,
+    delta: Decimal,
+    block_number: u64,
+) -> Result<()> {
+    // Convert Decimal to string for NUMERIC column
+    let delta_str = delta.to_string();
+
+    // Use raw query with CAST to handle Decimal -> NUMERIC conversion
+    sqlx::query(
+        r#"
+        INSERT INTO positions (owner_wallet_addr, token_id, balance, last_block)
+        VALUES ($1, $2, GREATEST(CAST($3 AS NUMERIC(38, 8)), 0), $4)
+        ON CONFLICT (owner_wallet_addr, token_id)
+        DO UPDATE SET
+            balance = GREATEST(positions.balance + CAST($3 AS NUMERIC(38, 8)), 0),
+            last_block = GREATEST(positions.last_block, EXCLUDED.last_block)
+        "#,
+    )
+    .bind(wallet_addr.to_lowercase())
+    .bind(token_id)
+    .bind(&delta_str)
+    .bind(block_number as i64)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Note: These tests require a database connection.
+    // They are marked as #[ignore] by default.
+    // Run with: cargo test --package chain_watcher -- --ignored
+    // Uses DATABASE_URL_DIRECT (port 5432) to avoid PgBouncer prepared statement issues.
+
+    fn get_direct_database_url() -> String {
+        std::env::var("DATABASE_URL_DIRECT")
+            .or_else(|_| std::env::var("DATABASE_URL"))
+            .expect("DATABASE_URL_DIRECT or DATABASE_URL must be set")
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_load_active_leaders() {
+        dotenv::dotenv().ok();
+        let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
+
+        let leaders = load_active_leaders(&pool).await.unwrap();
+        println!("Found {} active leaders", leaders.len());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_get_last_processed_block() {
+        dotenv::dotenv().ok();
+        let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
+
+        let block = get_last_processed_block(&pool).await.unwrap();
+        println!("Last processed block: {}", block);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_is_already_processed_not_found() {
+        dotenv::dotenv().ok();
+        let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
+
+        let exists = is_already_processed(&pool, "0xnonexistent", 999)
+            .await
+            .unwrap();
+        assert!(!exists);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_lookup_market_token_not_found() {
+        dotenv::dotenv().ok();
+        let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
+
+        let token = lookup_market_token(&pool, "nonexistent_token")
+            .await
+            .unwrap();
+        assert!(token.is_none());
+    }
+}
