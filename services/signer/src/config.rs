@@ -9,6 +9,10 @@ use crate::error::{Result, SignerServiceError};
 pub struct Config {
     /// Postgres connection string.
     pub database_url: String,
+
+    /// Encryption key for private keys (32 bytes, hex-encoded).
+    /// If not provided, will attempt to derive from ENCRYPTION_KEY env var.
+    pub encryption_key: Option<Vec<u8>>,
 }
 
 impl Config {
@@ -16,11 +20,26 @@ impl Config {
     ///
     /// Required environment variables:
     /// - `DATABASE_URL`: Postgres connection string
+    ///
+    /// Optional environment variables:
+    /// - `ENCRYPTION_KEY`: 32-byte encryption key (hex-encoded, 64 hex chars)
+    ///   If not provided, private keys cannot be encrypted/decrypted.
     pub fn from_env() -> Result<Self> {
         let database_url = env::var("DATABASE_URL")
             .map_err(|_| SignerServiceError::Config("DATABASE_URL is required".to_string()))?;
 
-        Ok(Self { database_url })
+        let encryption_key = env::var("ENCRYPTION_KEY")
+            .ok()
+            .and_then(|hex_key| {
+                hex::decode(hex_key)
+                    .ok()
+                    .filter(|key| key.len() == 32)
+            });
+
+        Ok(Self {
+            database_url,
+            encryption_key,
+        })
     }
 }
 

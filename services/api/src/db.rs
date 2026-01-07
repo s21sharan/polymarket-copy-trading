@@ -356,6 +356,7 @@ pub async fn create_session_key(
     key_handle: String,
     policy_hash: String,
     valid_until: chrono::DateTime<Utc>,
+    private_key_encrypted: Option<String>,
 ) -> Result<Uuid> {
     let row = sqlx::query(
         r#"
@@ -365,9 +366,10 @@ pub async fn create_session_key(
             key_handle,
             valid_from,
             valid_until,
-            policy_hash
+            policy_hash,
+            private_key_encrypted
         )
-        VALUES ($1, $2, $3, $4, $5, $6)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING id
         "#,
     )
@@ -377,6 +379,7 @@ pub async fn create_session_key(
     .bind(Utc::now())
     .bind(valid_until)
     .bind(policy_hash)
+    .bind(private_key_encrypted)
     .fetch_one(pool)
     .await?;
 

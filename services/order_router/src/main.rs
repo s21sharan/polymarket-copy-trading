@@ -238,8 +238,26 @@ async fn main() -> anyhow::Result<()> {
         "Consumer groups ready"
     );
 
-    // Create SignerService
-    let signer = Arc::new(signer::SignerService::new((*db_pool).clone()));
+    // Create SignerService with encryption key if available
+    let signer = if let Ok(encryption_key_hex) = std::env::var("ENCRYPTION_KEY") {
+        if let Ok(encryption_key) = hex::decode(&encryption_key_hex) {
+            if encryption_key.len() == 32 {
+                Arc::new(signer::SignerService::with_encryption_key(
+                    (*db_pool).clone(),
+                    encryption_key,
+                ))
+            } else {
+                tracing::warn!("ENCRYPTION_KEY must be 32 bytes (64 hex chars), using signer without encryption");
+                Arc::new(signer::SignerService::new((*db_pool).clone()))
+            }
+        } else {
+            tracing::warn!("ENCRYPTION_KEY is not valid hex, using signer without encryption");
+            Arc::new(signer::SignerService::new((*db_pool).clone()))
+        }
+    } else {
+        tracing::warn!("ENCRYPTION_KEY not set - signer will use placeholder signatures for keys without private keys");
+        Arc::new(signer::SignerService::new((*db_pool).clone()))
+    };
 
     // Create CLOB HTTP client
     let clob_client = Arc::new(

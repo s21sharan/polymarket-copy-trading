@@ -7,7 +7,6 @@ use axum::{
 use chrono::{Duration, Utc};
 use rust_decimal::Decimal;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -121,16 +120,57 @@ pub async fn create_session_key(
     // Compute policy hash
     let policy_hash = compute_policy_hash(&policy);
 
-    // Generate placeholder key_handle (UUID as string)
-    let key_handle = Uuid::new_v4().to_string();
+    // Generate real Ethereum keypair
+    use k256::ecdsa::SigningKey;
+    use k256::elliptic_curve::sec1::ToEncodedPoint;
+    use rand::rngs::OsRng;
+    use sha3::{Keccak256, Digest};
 
-    // Generate placeholder public_key (hex string)
-    let mut hasher = Sha256::new();
-    hasher.update(key_handle.as_bytes());
-    hasher.update(req.follower_wallet_id.as_bytes());
-    hasher.update(valid_until.to_rfc3339().as_bytes());
-    let hash = hasher.finalize();
-    let public_key = format!("0x{:064x}", hash);
+    let signing_key = SigningKey::random(&mut OsRng);
+    let verifying_key = signing_key.verifying_key();
+    
+    // Get private key bytes
+    let private_key_bytes = signing_key.to_bytes();
+    
+    // Derive Ethereum address from public key
+    let public_key_point = verifying_key.to_encoded_point(false);
+    let public_key_bytes = public_key_point.as_bytes();
+    // Remove the 0x04 prefix (uncompressed point indicator)
+    let public_key_no_prefix = &public_key_bytes[1..];
+    // Hash with Keccak256 and take last 20 bytes
+    let hash = Keccak256::digest(public_key_no_prefix);
+    let address = format!("0x{}", hex::encode(&hash[12..]));
+    
+    // Use address as public_key (Ethereum address)
+    let public_key = address.clone();
+    
+    // Generate key_handle (use address or a UUID)
+    let key_handle = format!("sk_{}", Uuid::new_v4());
+
+    // Encrypt private key if encryption key is available
+    let private_key_encrypted = if let Ok(encryption_key_hex) = std::env::var("ENCRYPTION_KEY") {
+        if let Ok(encryption_key) = hex::decode(encryption_key_hex) {
+            if encryption_key.len() == 32 {
+                use signer::encryption::encrypt_private_key;
+                match encrypt_private_key(&private_key_bytes, &encryption_key) {
+                    Ok(encrypted) => Some(encrypted),
+                    Err(e) => {
+                        tracing::warn!("Failed to encrypt private key: {}", e);
+                        None
+                    }
+                }
+            } else {
+                tracing::warn!("ENCRYPTION_KEY must be 32 bytes (64 hex chars)");
+                None
+            }
+        } else {
+            tracing::warn!("ENCRYPTION_KEY is not valid hex");
+            None
+        }
+    } else {
+        tracing::warn!("ENCRYPTION_KEY not set - private key will not be encrypted");
+        None
+    };
 
     // Create session key in database
     let session_key_id = db::create_session_key(
@@ -140,6 +180,7 @@ pub async fn create_session_key(
         key_handle.clone(),
         policy_hash,
         valid_until,
+        private_key_encrypted,
     )
     .await?;
 

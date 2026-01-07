@@ -22,3 +22,4 @@ signer = { path = "../signer" }
 rust_decimal = { workspace = true }
 rust_decimal_macros = "1.33"
 async-trait = "0.1"
+hex = "0.4"

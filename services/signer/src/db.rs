@@ -57,6 +57,25 @@ pub async fn get_session_key(pool: &PgPool, key_id: &Uuid) -> Result<SessionKey>
     })
 }
 
+/// Get encrypted private key for a session key.
+pub async fn get_encrypted_private_key(
+    pool: &PgPool,
+    key_id: &Uuid,
+) -> Result<Option<String>> {
+    let row = sqlx::query(
+        r#"
+        SELECT private_key_encrypted
+        FROM session_keys
+        WHERE id = $1
+        "#,
+    )
+    .bind(key_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.and_then(|r| r.get("private_key_encrypted")))
+}
+
 /// Get copy relationship for a session key.
 /// This is used to verify that the session key's policy hash matches the relationship's policy.
 pub async fn get_relationship_for_key(

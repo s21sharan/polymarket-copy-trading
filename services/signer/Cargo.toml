@@ -21,3 +21,8 @@ rust_decimal = { workspace = true }
 rust_decimal_macros = "1.33"
 sha2 = "0.10"
 async-trait = "0.1"
+k256 = { version = "0.13", features = ["ecdsa", "arithmetic"] }
+sha3 = "0.10"
+aes-gcm = "0.10"
+hex = "0.4"
+rand = "0.8"
