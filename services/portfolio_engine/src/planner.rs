@@ -309,4 +309,107 @@ mod tests {
         assert_eq!(plan.targets[0].market_id, "special_market");
         assert_eq!(plan.targets[0].outcome, Outcome::No);
     }
+
+    #[test]
+    fn test_compute_rebalance_plan_zero_leader_reference() {
+        // Test that zero leader reference is handled by portfolio crate
+        let relationship = make_relationship(dec!(100), dec!(0));
+        let delta = make_leader_delta();
+        let leader_positions = vec![make_position("token_1", dec!(100))];
+        let follower_positions = vec![];
+
+        let result = compute_rebalance_plan(
+            &relationship,
+            &delta,
+            &leader_positions,
+            &follower_positions,
+            dec!(0.1),
+        );
+
+        // Should return an error (division by zero)
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_compute_rebalance_plan_empty_positions() {
+        let relationship = make_relationship(dec!(100), dec!(1000));
+        let delta = make_leader_delta();
+
+        // Both leader and follower have no positions
+        let leader_positions = vec![];
+        let follower_positions = vec![];
+
+        let plan = compute_rebalance_plan(
+            &relationship,
+            &delta,
+            &leader_positions,
+            &follower_positions,
+            dec!(0.1),
+        )
+        .unwrap();
+
+        // Should return None (no targets)
+        assert!(plan.is_none());
+    }
+
+    #[test]
+    fn test_compute_rebalance_plan_multiple_tokens() {
+        let relationship = make_relationship(dec!(100), dec!(1000));
+        let delta = make_leader_delta();
+
+        // Leader has multiple tokens
+        let leader_positions = vec![
+            make_position("token_1", dec!(100)),
+            make_position("token_2", dec!(200)),
+        ];
+        let follower_positions = vec![];
+
+        let plan = compute_rebalance_plan(
+            &relationship,
+            &delta,
+            &leader_positions,
+            &follower_positions,
+            dec!(0.1),
+        )
+        .unwrap()
+        .unwrap();
+
+        // Should have 2 targets
+        assert_eq!(plan.targets.len(), 2);
+
+        // Verify scaling: 10% of 100 = 10, 10% of 200 = 20
+        let target_1 = plan.targets.iter().find(|t| t.token_id == "token_1").unwrap();
+        let target_2 = plan.targets.iter().find(|t| t.token_id == "token_2").unwrap();
+
+        assert_eq!(target_1.desired_delta, dec!(10));
+        assert_eq!(target_2.desired_delta, dec!(20));
+    }
+
+    #[test]
+    fn test_compute_rebalance_plan_market_info_from_positions() {
+        let relationship = make_relationship(dec!(100), dec!(1000));
+        let delta = make_leader_delta();
+
+        // Positions have market info
+        let mut leader_pos = make_position("token_1", dec!(100));
+        leader_pos.market_id = "market_from_position".to_string();
+        leader_pos.outcome = Outcome::No;
+
+        let leader_positions = vec![leader_pos];
+        let follower_positions = vec![];
+
+        let plan = compute_rebalance_plan(
+            &relationship,
+            &delta,
+            &leader_positions,
+            &follower_positions,
+            dec!(0.1),
+        )
+        .unwrap()
+        .unwrap();
+
+        // Should use market info from position
+        assert_eq!(plan.targets[0].market_id, "market_from_position");
+        assert_eq!(plan.targets[0].outcome, Outcome::No);
+    }
 }

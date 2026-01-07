@@ -225,7 +225,9 @@ pub async fn publish_rebalance_plan(
     conn: &mut redis::aio::MultiplexedConnection,
     plan: &RebalancePlanV1,
 ) -> Result<String> {
-    let payload = serde_json::to_string(plan)?;
+    // Use to_stream_json to exclude source_tx_hash and source_log_index
+    // to comply with JSON schema (additionalProperties: false)
+    let payload = plan.to_stream_json()?;
 
     // XADD portfolio.rebalance_plan.v1 * payload <json>
     let stream_id: String = redis::cmd("XADD")
@@ -262,7 +264,11 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_ensure_downstream_consumer_group() {
+        // Load .env from project root
         dotenv::dotenv().ok();
+        let _ = dotenv::from_path("../../.env");
+        let _ = dotenv::from_path("../.env");
+        
         let redis_url = std::env::var("REDIS_URL").expect("REDIS_URL must be set");
         let client = redis::Client::open(redis_url).unwrap();
         let mut conn = client.get_multiplexed_async_connection().await.unwrap();
@@ -274,7 +280,11 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_ensure_upstream_consumer_group() {
+        // Load .env from project root
         dotenv::dotenv().ok();
+        let _ = dotenv::from_path("../../.env");
+        let _ = dotenv::from_path("../.env");
+        
         let redis_url = std::env::var("REDIS_URL").expect("REDIS_URL must be set");
         let client = redis::Client::open(redis_url).unwrap();
         let mut conn = client.get_multiplexed_async_connection().await.unwrap();
@@ -286,7 +296,11 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_read_leader_deltas_empty() {
+        // Load .env from project root
         dotenv::dotenv().ok();
+        let _ = dotenv::from_path("../../.env");
+        let _ = dotenv::from_path("../.env");
+        
         let redis_url = std::env::var("REDIS_URL").expect("REDIS_URL must be set");
         let client = redis::Client::open(redis_url).unwrap();
         let mut conn = client.get_multiplexed_async_connection().await.unwrap();
@@ -301,5 +315,54 @@ mod tests {
 
         // Might be empty or have messages depending on stream state
         println!("Read {} messages", messages.len());
+    }
+
+    // ==================== Unit Tests (No Redis Required) ====================
+
+    #[test]
+    fn test_stream_message_structure() {
+        // Verify StreamMessage can be created
+        let delta = crate::types::LeaderDeltaV1 {
+            schema: "LeaderDeltaV1".to_string(),
+            leader_id: uuid::Uuid::new_v4(),
+            leader_proxy_wallet: "0xleader".to_string(),
+            block_number: 1000,
+            tx_hash: "0xabc".to_string(),
+            log_index: 5,
+            deltas: vec![],
+            observed_at_ms: 1234567890,
+        };
+
+        let msg = StreamMessage {
+            id: "123-0".to_string(),
+            delta,
+        };
+
+        assert_eq!(msg.id, "123-0");
+        assert_eq!(msg.delta.tx_hash, "0xabc");
+    }
+
+    #[test]
+    fn test_publish_uses_stream_json() {
+        use crate::types::{PlanReason, RebalancePlanV1, TargetPositionItem};
+        use rust_decimal_macros::dec;
+        use uuid::Uuid;
+
+        let plan = RebalancePlanV1::new(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            dec!(0.5),
+            vec![],
+            PlanReason::LeaderDelta,
+            Some("0xtest".to_string()), // Should be excluded from stream JSON
+            Some(42),
+        );
+
+        // Verify to_stream_json excludes tracking fields
+        let stream_json = plan.to_stream_json().unwrap();
+        assert!(!stream_json.contains("source_tx_hash"));
+        assert!(!stream_json.contains("source_log_index"));
+        assert!(stream_json.contains("RebalancePlanV1"));
     }
 }

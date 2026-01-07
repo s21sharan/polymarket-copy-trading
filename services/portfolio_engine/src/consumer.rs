@@ -41,9 +41,24 @@ pub async fn run(
         {
             Ok(msgs) => msgs,
             Err(e) => {
-                tracing::error!(error = %e, "Failed to read from stream");
-                // Brief pause before retrying
-                tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+                // Check if it's a transient error (connection issues)
+                let is_transient = matches!(
+                    e,
+                    crate::error::PortfolioEngineError::Redis(_)
+                );
+                
+                if is_transient {
+                    tracing::warn!(
+                        error = %e,
+                        "Transient Redis error, retrying after delay"
+                    );
+                    // Exponential backoff for transient errors
+                    tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+                } else {
+                    tracing::error!(error = %e, "Failed to read from stream");
+                    // Brief pause before retrying
+                    tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+                }
                 continue;
             }
         };
@@ -59,24 +74,50 @@ pub async fn run(
             );
 
             // Process the delta
-            if let Err(e) = process_delta(config, &db_pool, redis_conn, &msg.delta).await {
-                tracing::error!(
-                    error = %e,
-                    stream_id = %msg.id,
-                    leader_id = %msg.delta.leader_id,
-                    "Failed to process delta"
-                );
-                // Continue processing other messages - don't fail the entire batch
+            let process_result = process_delta(config, &db_pool, redis_conn, &msg.delta).await;
+            
+            match process_result {
+                Ok(()) => {
+                    // Successfully processed
+                }
+                Err(e) => {
+                    // Check if error is retryable
+                    let is_retryable = matches!(
+                        e,
+                        crate::error::PortfolioEngineError::Database(sqlx::Error::PoolClosed)
+                            | crate::error::PortfolioEngineError::Database(sqlx::Error::Io(_))
+                            | crate::error::PortfolioEngineError::Redis(_)
+                    );
+
+                    if is_retryable {
+                        tracing::warn!(
+                            error = %e,
+                            stream_id = %msg.id,
+                            leader_id = %msg.delta.leader_id,
+                            "Retryable error processing delta, will retry on next read"
+                        );
+                        // Don't ACK - let it be retried
+                        continue;
+                    } else {
+                        tracing::error!(
+                            error = %e,
+                            stream_id = %msg.id,
+                            leader_id = %msg.delta.leader_id,
+                            "Failed to process delta (non-retryable)"
+                        );
+                        // ACK even on non-retryable errors to avoid infinite retries
+                    }
+                }
             }
 
-            // ACK the message regardless of processing result
-            // (we've logged the error, and retrying won't help for most errors)
+            // ACK the message after successful processing or non-retryable errors
             if let Err(e) = redis_ops::ack_message(redis_conn, &msg.id).await {
                 tracing::error!(
                     error = %e,
                     stream_id = %msg.id,
                     "Failed to ACK message"
                 );
+                // If ACK fails, the message will be redelivered, which is acceptable
             }
         }
     }

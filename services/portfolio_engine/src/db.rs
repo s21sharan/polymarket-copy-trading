@@ -6,7 +6,7 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::error::Result;
-use crate::types::{CopyRelationship, Outcome, PositionWithMarket, RebalancePlanV1};
+use crate::types::{CopyRelationship, Outcome, PlanReason, PositionWithMarket, RebalancePlanV1};
 
 /// Get all active copy relationships for a leader.
 pub async fn get_active_relationships_for_leader(
@@ -177,15 +177,54 @@ pub async fn persist_rebalance_plan(pool: &PgPool, plan: &RebalancePlanV1) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rust_decimal_macros::dec;
 
     // Note: These tests require a database connection.
     // They are marked as #[ignore] by default.
     // Run with: cargo test --package portfolio_engine -- --ignored
 
     fn get_direct_database_url() -> String {
+        // Load .env from project root
+        dotenv::dotenv().ok();
+        let _ = dotenv::from_path("../../.env");
+        let _ = dotenv::from_path("../.env");
+        
         std::env::var("DATABASE_URL_DIRECT")
             .or_else(|_| std::env::var("DATABASE_URL"))
             .expect("DATABASE_URL_DIRECT or DATABASE_URL must be set")
+    }
+
+    // ==================== Unit Tests (No DB Required) ====================
+
+    #[test]
+    fn test_copy_relationship_creation() {
+        let rel = CopyRelationship {
+            id: Uuid::new_v4(),
+            follower_user_id: Uuid::new_v4(),
+            follower_wallet_id: Uuid::new_v4(),
+            follower_wallet_addr: "0xfollower".to_string(),
+            leader_id: Uuid::new_v4(),
+            allocation_usdc: dec!(1000),
+            leader_reference_usdc: dec!(10000),
+        };
+
+        assert_eq!(rel.allocation_usdc, dec!(1000));
+        assert_eq!(rel.leader_reference_usdc, dec!(10000));
+    }
+
+    #[test]
+    fn test_position_with_market_creation() {
+        let pos = PositionWithMarket {
+            owner_wallet_addr: "0xwallet".to_string(),
+            token_id: "token_123".to_string(),
+            balance: dec!(100.5),
+            last_block: Some(1000),
+            market_id: "market_456".to_string(),
+            outcome: Outcome::Yes,
+        };
+
+        assert_eq!(pos.balance, dec!(100.5));
+        assert_eq!(pos.outcome, Outcome::Yes);
     }
 
     #[tokio::test]
@@ -233,7 +272,6 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_get_leader_wallet_address() {
-        dotenv::dotenv().ok();
         let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
 
         let addr = get_leader_wallet_address(&pool, Uuid::new_v4())
@@ -241,5 +279,98 @@ mod tests {
             .unwrap();
 
         assert!(addr.is_none());
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_persist_rebalance_plan() {
+        let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
+
+        let plan = RebalancePlanV1::new(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            dec!(0.5),
+            vec![],
+            PlanReason::LeaderDelta,
+            Some("0xtest".to_string()),
+            Some(1),
+        );
+
+        // Should succeed
+        persist_rebalance_plan(&pool, &plan).await.unwrap();
+
+        // Verify it was stored
+        let row = sqlx::query(
+            "SELECT payload FROM rebalance_plans WHERE id = $1"
+        )
+        .bind(plan.plan_id)
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+
+        assert!(row.is_some());
+        let payload: serde_json::Value = row.unwrap().get("payload");
+        assert_eq!(payload["schema"], "RebalancePlanV1");
+        assert_eq!(payload["plan_id"], plan.plan_id.to_string());
+        // Verify tracking fields are in DB payload
+        assert_eq!(payload["source_tx_hash"], "0xtest");
+        assert_eq!(payload["source_log_index"], 1);
+
+        // Cleanup
+        sqlx::query("DELETE FROM rebalance_plans WHERE id = $1")
+            .bind(plan.plan_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_is_plan_duplicate_with_real_plan() {
+        let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
+
+        let relationship_id = Uuid::new_v4();
+        let tx_hash = format!("0x{}", Uuid::new_v4().simple());
+        let log_index = 42u64;
+
+        // First check - should not exist
+        let exists = is_plan_duplicate(&pool, &tx_hash, log_index, relationship_id)
+            .await
+            .unwrap();
+        assert!(!exists);
+
+        // Create a plan with this tx_hash and log_index
+        let plan = RebalancePlanV1::new(
+            relationship_id,
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            dec!(0.5),
+            vec![],
+            PlanReason::LeaderDelta,
+            Some(tx_hash.clone()),
+            Some(log_index),
+        );
+
+        persist_rebalance_plan(&pool, &plan).await.unwrap();
+
+        // Now check - should exist
+        let exists = is_plan_duplicate(&pool, &tx_hash, log_index, relationship_id)
+            .await
+            .unwrap();
+        assert!(exists);
+
+        // Different relationship - should not exist
+        let exists = is_plan_duplicate(&pool, &tx_hash, log_index, Uuid::new_v4())
+            .await
+            .unwrap();
+        assert!(!exists);
+
+        // Cleanup
+        sqlx::query("DELETE FROM rebalance_plans WHERE id = $1")
+            .bind(plan.plan_id)
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 }

@@ -174,10 +174,12 @@ pub struct RebalancePlanV1 {
     /// Reason for this plan.
     pub reason: PlanReason,
 
-    /// Source transaction hash (for tracking).
+    /// Source transaction hash (for tracking, stored in DB but not in Redis stream).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_tx_hash: Option<String>,
 
-    /// Source log index (for tracking).
+    /// Source log index (for tracking, stored in DB but not in Redis stream).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_log_index: Option<u64>,
 
     /// Plan creation timestamp in milliseconds.
@@ -209,6 +211,18 @@ impl RebalancePlanV1 {
             source_log_index,
             created_at_ms: Utc::now().timestamp_millis(),
         }
+    }
+
+    /// Serialize to JSON for Redis stream (excludes source_tx_hash and source_log_index).
+    /// This ensures compliance with the JSON schema which has `additionalProperties: false`.
+    pub fn to_stream_json(&self) -> Result<String, serde_json::Error> {
+        // Create a JSON value and remove the tracking fields
+        let mut value = serde_json::to_value(self)?;
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("source_tx_hash");
+            obj.remove("source_log_index");
+        }
+        serde_json::to_string(&value)
     }
 }
 
@@ -367,9 +381,72 @@ mod tests {
             Some(42),
         );
 
-        let json = serde_json::to_string_pretty(&plan).unwrap();
-        assert!(json.contains("\"schema\": \"RebalancePlanV1\""));
-        assert!(json.contains("\"scale\": \"0.37\""));
-        assert!(json.contains("\"reason\": \"leader_delta\""));
+        // Test database serialization (includes tracking fields)
+        let db_json = serde_json::to_string_pretty(&plan).unwrap();
+        assert!(db_json.contains("\"schema\": \"RebalancePlanV1\""));
+        assert!(db_json.contains("\"scale\": \"0.37\""));
+        assert!(db_json.contains("\"reason\": \"leader_delta\""));
+        // Database JSON should include tracking fields
+        assert!(db_json.contains("source_tx_hash"));
+        assert!(db_json.contains("source_log_index"));
+
+        // Test stream serialization (excludes tracking fields for schema compliance)
+        let stream_json = plan.to_stream_json().unwrap();
+        assert!(stream_json.contains("\"schema\":\"RebalancePlanV1\""));
+        assert!(stream_json.contains("\"scale\":\"0.37\""));
+        assert!(stream_json.contains("\"reason\":\"leader_delta\""));
+        // Stream JSON should NOT include tracking fields (schema compliance)
+        assert!(!stream_json.contains("source_tx_hash"));
+        assert!(!stream_json.contains("source_log_index"));
+    }
+
+    #[test]
+    fn test_rebalance_plan_v1_schema_compliance() {
+        // Test that serialized plan matches schema requirements
+        let plan = RebalancePlanV1::new(
+            Uuid::parse_str("550e8400-e29b-41d4-a716-446655440000").unwrap(),
+            Uuid::parse_str("550e8400-e29b-41d4-a716-446655440001").unwrap(),
+            Uuid::parse_str("550e8400-e29b-41d4-a716-446655440002").unwrap(),
+            dec!(0.5),
+            vec![TargetPositionItem {
+                token_id: "pm_token_123".to_string(),
+                market_id: "mkt_456".to_string(),
+                outcome: Outcome::Yes,
+                target_position: dec!(10.5),
+                current_position: dec!(5.0),
+                desired_delta: dec!(5.5),
+            }],
+            PlanReason::LeaderDelta,
+            None, // No source tracking
+            None,
+        );
+
+        let json = serde_json::to_string(&plan).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+
+        // Verify all required fields are present
+        assert_eq!(value["schema"], "RebalancePlanV1");
+        assert!(value.get("plan_id").is_some());
+        assert!(value.get("relationship_id").is_some());
+        assert!(value.get("leader_id").is_some());
+        assert!(value.get("follower_id").is_some());
+        assert_eq!(value["scale"], "0.5");
+        assert!(value.get("targets").is_some());
+        assert_eq!(value["reason"], "leader_delta");
+        assert!(value.get("created_at_ms").is_some());
+
+        // Verify optional fields are NOT present when None
+        assert!(value.get("source_tx_hash").is_none());
+        assert!(value.get("source_log_index").is_none());
+
+        // Verify targets structure
+        let targets = value["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 1);
+        let target = &targets[0];
+        assert_eq!(target["token_id"], "pm_token_123");
+        assert_eq!(target["market_id"], "mkt_456");
+        assert_eq!(target["target_position"], "10.5");
+        assert_eq!(target["current_position"], "5.0");
+        assert_eq!(target["desired_delta"], "5.5");
     }
 }
