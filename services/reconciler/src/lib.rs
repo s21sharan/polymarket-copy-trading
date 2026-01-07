@@ -9,13 +9,17 @@
 pub mod comparator;
 pub mod config;
 pub mod error;
+pub mod plan_emitter;
 pub mod position_source;
+pub mod reconciler;
 pub mod types;
 
 pub use comparator::PositionComparator;
 pub use config::Config;
 pub use error::{ReconcilerError, Result};
+pub use plan_emitter::{MockPlanEmitter, PlanEmitter, PlanReason, RebalancePlanV1};
 pub use position_source::{
     DatabasePositionSource, MockOnchainSource, OnchainPositionSource, PositionSource,
 };
+pub use reconciler::{DatabaseSource, MockDatabaseSource, PlanEmitterTrait, Reconciler};
 pub use types::{BlockGap, DriftReport, PositionDrift, ReconcileReason};
