@@ -57,29 +57,29 @@ mod tests {
         async fn get_book(
             &self,
             _params: clob::GetBookParams,
-        ) -> Result<clob::BookSnapshot, ClobError> {
+        ) -> std::result::Result<clob::BookSnapshot, ClobError> {
             unimplemented!()
         }
 
-        async fn get_price(&self, _token_id: &str) -> Result<clob::PriceResponse, ClobError> {
+        async fn get_price(&self, _token_id: &str) -> std::result::Result<clob::PriceResponse, ClobError> {
             unimplemented!()
         }
 
         async fn get_midpoint(
             &self,
             _token_id: &str,
-        ) -> Result<clob::MidpointResponse, ClobError> {
+        ) -> std::result::Result<clob::MidpointResponse, ClobError> {
             unimplemented!()
         }
 
         async fn get_spread(
             &self,
             _token_id: &str,
-        ) -> Result<clob::SpreadResponse, ClobError> {
+        ) -> std::result::Result<clob::SpreadResponse, ClobError> {
             unimplemented!()
         }
 
-        async fn post_order(&self, _params: PostOrderParams) -> Result<PostOrderResponse, ClobError> {
+        async fn post_order(&self, _params: PostOrderParams) -> std::result::Result<PostOrderResponse, ClobError> {
             if self.should_succeed {
                 Ok(PostOrderResponse {
                     success: true,
@@ -100,21 +100,21 @@ mod tests {
         async fn cancel_order(
             &self,
             _params: clob::CancelOrderParams,
-        ) -> Result<clob::CancelOrderResponse, ClobError> {
+        ) -> std::result::Result<clob::CancelOrderResponse, ClobError> {
             unimplemented!()
         }
 
         async fn get_orders(
             &self,
             _params: clob::GetOrdersParams,
-        ) -> Result<Vec<clob::OrderInfo>, ClobError> {
+        ) -> std::result::Result<Vec<clob::OrderInfo>, ClobError> {
             unimplemented!()
         }
 
         async fn get_trades(
             &self,
             _params: clob::GetTradesParams,
-        ) -> Result<Vec<clob::TradeRecord>, ClobError> {
+        ) -> std::result::Result<Vec<clob::TradeRecord>, ClobError> {
             unimplemented!()
         }
     }

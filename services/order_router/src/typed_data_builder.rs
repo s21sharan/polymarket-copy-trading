@@ -105,7 +105,7 @@ mod tests {
             market_id: "mkt_123".to_string(),
             token_id: "token_456".to_string(),
             side: clob::Side::Sell,
-            size: dec!(2.0),
+            size: dec!(2),
             order_type: clob::OrderType::Gtc,
             limit_price: dec!(0.75),
             max_slippage_bps: 50,

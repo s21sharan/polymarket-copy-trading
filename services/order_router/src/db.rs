@@ -51,7 +51,7 @@ pub async fn create_order(
             expires_at,
             status
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'CREATED')
+        VALUES ($1, $2, $3, $4, $5, $6::side_type, $7, $8, $9, $10, $11, 'CREATED')
         RETURNING id
         "#,
     )
@@ -202,7 +202,7 @@ pub async fn insert_fill(
             fee_paid,
             fill_time
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        VALUES ($1, $2, $3, $4::side_type, $5, $6, $7, $8)
         ON CONFLICT (exchange_order_id, fill_time, filled_size) DO NOTHING
         "#,
     )
@@ -327,7 +327,7 @@ mod tests {
             plan_id,
             "token_123",
             "mkt_456",
-            OrderSide::Buy,
+            Side::Buy,
             dec!(1.5),
             dec!(0.62),
             OrderType::Fak,
