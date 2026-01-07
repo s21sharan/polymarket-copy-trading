@@ -5,7 +5,7 @@ edition.workspace = true
 
 [dependencies]
 tokio = { workspace = true }
-sqlx = { workspace = true }
+sqlx = { workspace = true, features = ["runtime-tokio-native-tls", "postgres", "chrono", "uuid", "rust_decimal"] }
 redis = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -18,3 +18,7 @@ tracing-subscriber = { workspace = true }
 dotenv = { workspace = true }
 clob = { path = "../../crates/clob" }
 signing = { path = "../../crates/signing" }
+signer = { path = "../signer" }
+rust_decimal = { workspace = true }
+rust_decimal_macros = "1.33"
+async-trait = "0.1"
