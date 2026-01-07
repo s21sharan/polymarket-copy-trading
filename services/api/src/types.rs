@@ -1,0 +1,144 @@
+//! Request and response types for the API.
+
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// Request to create a copy relationship.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateRelationshipRequest {
+    /// Follower wallet address (0x...).
+    pub follower_wallet: String,
+
+    /// Leader ID to copy.
+    pub leader_id: Uuid,
+
+    /// Allocation in USDC.
+    pub allocation_usdc: Decimal,
+
+    /// Optional leader reference USDC for scaling.
+    pub leader_reference_usdc: Option<Decimal>,
+
+    /// Risk limits.
+    pub max_per_market_usdc: Decimal,
+    pub max_total_exposure_usdc: Decimal,
+    pub max_daily_loss_usdc: Decimal,
+
+    /// Optional risk settings.
+    pub max_slippage_bps: Option<i32>,
+    pub min_liquidity_usdc: Option<Decimal>,
+
+    /// Optional user email for user creation.
+    pub user_email: Option<String>,
+}
+
+/// Response after creating a relationship.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateRelationshipResponse {
+    pub relationship_id: Uuid,
+    pub status: String,
+}
+
+/// Request to create a session key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateSessionKeyRequest {
+    /// Follower wallet ID.
+    pub follower_wallet_id: Uuid,
+
+    /// Optional relationship ID to link the key to.
+    pub relationship_id: Option<Uuid>,
+
+    /// Optional expiry days (default: 7).
+    pub expiry_days: Option<u32>,
+}
+
+/// Response after creating a session key.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateSessionKeyResponse {
+    pub session_key_id: Uuid,
+    pub public_key: String,
+    pub key_handle: String,
+    pub policy: SessionKeyPolicyResponse,
+    pub valid_until: DateTime<Utc>,
+}
+
+/// Session key policy response.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionKeyPolicyResponse {
+    pub max_per_market_usdc: Decimal,
+    pub max_total_exposure_usdc: Decimal,
+    pub max_daily_loss_usdc: Decimal,
+    pub allowed_operations: Vec<String>,
+    pub expiry_days: u32,
+}
+
+/// Request to activate a relationship.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ActivateRelationshipRequest {
+    /// Optional proof/enablement data from wallet (for future use).
+    pub proof: Option<String>,
+}
+
+/// Leader information response.
+#[derive(Debug, Clone, Serialize)]
+pub struct LeaderResponse {
+    pub id: Uuid,
+    pub display_name: Option<String>,
+    pub leader_proxy_addr: String,
+    pub is_active: bool,
+}
+
+/// Relationship status response.
+#[derive(Debug, Clone, Serialize)]
+pub struct RelationshipStatusResponse {
+    pub relationship: RelationshipDetail,
+    pub recent_plans: Vec<PlanSummary>,
+    pub recent_orders: Vec<OrderSummary>,
+}
+
+/// Detailed relationship information.
+#[derive(Debug, Clone, Serialize)]
+pub struct RelationshipDetail {
+    pub id: Uuid,
+    pub follower_user_id: Uuid,
+    pub follower_wallet_id: Uuid,
+    pub leader_id: Uuid,
+    pub status: String,
+    pub allocation_usdc: Decimal,
+    pub leader_reference_usdc: Option<Decimal>,
+    pub scale_mode: String,
+    pub max_per_market_usdc: Decimal,
+    pub max_total_exposure_usdc: Decimal,
+    pub max_daily_loss_usdc: Decimal,
+    pub max_slippage_bps: i32,
+    pub min_liquidity_usdc: Decimal,
+    pub session_key_id: Option<Uuid>,
+    pub session_key_required: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Plan summary for status response.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanSummary {
+    pub id: Uuid,
+    pub reason: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Order summary for status response.
+#[derive(Debug, Clone, Serialize)]
+pub struct OrderSummary {
+    pub id: Uuid,
+    pub client_order_id: Uuid,
+    pub token_id: String,
+    pub market_id: String,
+    pub side: String,
+    pub size: Decimal,
+    pub limit_price: Decimal,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+

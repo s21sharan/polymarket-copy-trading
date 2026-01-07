@@ -1,0 +1,543 @@
+//! Database operations for the API service.
+
+use chrono::Utc;
+use rust_decimal::Decimal;
+use sqlx::{PgPool, Row};
+use std::str::FromStr;
+use uuid::Uuid;
+
+use crate::error::{ApiError, Result};
+use crate::types::{
+    LeaderResponse, OrderSummary, PlanSummary, RelationshipDetail, RelationshipStatusResponse,
+};
+
+/// Get all active leaders.
+pub async fn get_leaders(pool: &PgPool) -> Result<Vec<LeaderResponse>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            id,
+            display_name,
+            leader_proxy_addr,
+            is_active
+        FROM leaders
+        WHERE is_active = true
+        ORDER BY created_at DESC
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let leaders = rows
+        .into_iter()
+        .map(|row| LeaderResponse {
+            id: row.get("id"),
+            display_name: row.get("display_name"),
+            leader_proxy_addr: row.get("leader_proxy_addr"),
+            is_active: row.get("is_active"),
+        })
+        .collect();
+
+    Ok(leaders)
+}
+
+/// Get a single leader by ID.
+pub async fn get_leader_by_id(pool: &PgPool, leader_id: Uuid) -> Result<LeaderResponse> {
+    let row = sqlx::query(
+        r#"
+        SELECT
+            id,
+            display_name,
+            leader_proxy_addr,
+            is_active
+        FROM leaders
+        WHERE id = $1
+        "#,
+    )
+    .bind(leader_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| ApiError::NotFound(format!("Leader {} not found", leader_id)))?;
+
+    Ok(LeaderResponse {
+        id: row.get("id"),
+        display_name: row.get("display_name"),
+        leader_proxy_addr: row.get("leader_proxy_addr"),
+        is_active: row.get("is_active"),
+    })
+}
+
+/// Get or create a user by email.
+pub async fn get_user_or_create(pool: &PgPool, email: &str) -> Result<Uuid> {
+    // Try to get existing user
+    let row = sqlx::query(
+        r#"
+        SELECT id
+        FROM users
+        WHERE email = $1
+        "#,
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(row) = row {
+        return Ok(row.get("id"));
+    }
+
+    // Create new user
+    let row = sqlx::query(
+        r#"
+        INSERT INTO users (email)
+        VALUES ($1)
+        RETURNING id
+        "#,
+    )
+    .bind(email)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row.get("id"))
+}
+
+/// Get or create a wallet by address.
+pub async fn get_wallet_or_create(
+    pool: &PgPool,
+    user_id: Uuid,
+    wallet_address: &str,
+    wallet_kind: &str,
+) -> Result<Uuid> {
+    // Try to get existing wallet
+    let row = sqlx::query(
+        r#"
+        SELECT id
+        FROM wallets
+        WHERE chain = 'polygon' AND wallet_address = $1
+        "#,
+    )
+    .bind(wallet_address.to_lowercase())
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(row) = row {
+        return Ok(row.get("id"));
+    }
+
+    // Create new wallet
+    let row = sqlx::query(
+        r#"
+        INSERT INTO wallets (user_id, chain, wallet_address, wallet_kind)
+        VALUES ($1, 'polygon', $2, $3)
+        RETURNING id
+        "#,
+    )
+    .bind(user_id)
+    .bind(wallet_address.to_lowercase())
+    .bind(wallet_kind)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row.get("id"))
+}
+
+/// Create a copy relationship.
+pub async fn create_relationship(
+    pool: &PgPool,
+    follower_user_id: Uuid,
+    follower_wallet_id: Uuid,
+    leader_id: Uuid,
+    allocation_usdc: Decimal,
+    leader_reference_usdc: Option<Decimal>,
+    max_per_market_usdc: Decimal,
+    max_total_exposure_usdc: Decimal,
+    max_daily_loss_usdc: Decimal,
+    max_slippage_bps: i32,
+    min_liquidity_usdc: Decimal,
+) -> Result<Uuid> {
+    // Check if relationship already exists
+    let existing = sqlx::query(
+        r#"
+        SELECT id
+        FROM copy_relationships
+        WHERE follower_wallet_id = $1 AND leader_id = $2
+        "#,
+    )
+    .bind(follower_wallet_id)
+    .bind(leader_id)
+    .fetch_optional(pool)
+    .await?;
+
+    if existing.is_some() {
+        return Err(ApiError::Conflict(
+            "A relationship already exists for this follower and leader".to_string(),
+        ));
+    }
+
+    // Verify leader exists
+    let leader_exists = sqlx::query(
+        r#"
+        SELECT id
+        FROM leaders
+        WHERE id = $1 AND is_active = true
+        "#,
+    )
+    .bind(leader_id)
+    .fetch_optional(pool)
+    .await?;
+
+    if leader_exists.is_none() {
+        return Err(ApiError::NotFound(format!("Leader {} not found or inactive", leader_id)));
+    }
+
+    // Insert relationship
+    // Convert Decimal to string for SQL binding
+    let row = sqlx::query(
+        r#"
+        INSERT INTO copy_relationships (
+            follower_user_id,
+            follower_wallet_id,
+            leader_id,
+            status,
+            allocation_usdc,
+            leader_reference_usdc,
+            scale_mode,
+            max_per_market_usdc,
+            max_total_exposure_usdc,
+            max_daily_loss_usdc,
+            max_slippage_bps,
+            min_liquidity_usdc
+        )
+        VALUES ($1, $2, $3, 'PAUSED', $4::numeric, $5::numeric, 'proportional', $6::numeric, $7::numeric, $8::numeric, $9, $10::numeric)
+        RETURNING id
+        "#,
+    )
+    .bind(follower_user_id)
+    .bind(follower_wallet_id)
+    .bind(leader_id)
+    .bind(allocation_usdc.to_string())
+    .bind(leader_reference_usdc.map(|d| d.to_string()))
+    .bind(max_per_market_usdc.to_string())
+    .bind(max_total_exposure_usdc.to_string())
+    .bind(max_daily_loss_usdc.to_string())
+    .bind(max_slippage_bps)
+    .bind(min_liquidity_usdc.to_string())
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row.get("id"))
+}
+
+/// Get a relationship by ID.
+pub async fn get_relationship(pool: &PgPool, relationship_id: Uuid) -> Result<RelationshipDetail> {
+    let row = sqlx::query(
+        r#"
+        SELECT
+            id,
+            follower_user_id,
+            follower_wallet_id,
+            leader_id,
+            status::text as status,
+            allocation_usdc::text as allocation_usdc,
+            leader_reference_usdc::text as leader_reference_usdc,
+            scale_mode,
+            max_per_market_usdc::text as max_per_market_usdc,
+            max_total_exposure_usdc::text as max_total_exposure_usdc,
+            max_daily_loss_usdc::text as max_daily_loss_usdc,
+            max_slippage_bps,
+            min_liquidity_usdc::text as min_liquidity_usdc,
+            session_key_id,
+            session_key_required,
+            created_at,
+            updated_at
+        FROM copy_relationships
+        WHERE id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Relationship {} not found", relationship_id))
+    })?;
+
+    Ok(RelationshipDetail {
+        id: row.get("id"),
+        follower_user_id: row.get("follower_user_id"),
+        follower_wallet_id: row.get("follower_wallet_id"),
+        leader_id: row.get("leader_id"),
+        status: row.get("status"),
+        allocation_usdc: Decimal::from_str(&row.get::<String, _>("allocation_usdc"))
+            .map_err(|e| ApiError::Internal(format!("Invalid allocation_usdc: {}", e)))?,
+        leader_reference_usdc: row
+            .get::<Option<String>, _>("leader_reference_usdc")
+            .and_then(|s| Decimal::from_str(&s).ok()),
+        scale_mode: row.get("scale_mode"),
+        max_per_market_usdc: Decimal::from_str(&row.get::<String, _>("max_per_market_usdc"))
+            .map_err(|e| ApiError::Internal(format!("Invalid max_per_market_usdc: {}", e)))?,
+        max_total_exposure_usdc: Decimal::from_str(
+            &row.get::<String, _>("max_total_exposure_usdc"),
+        )
+        .map_err(|e| ApiError::Internal(format!("Invalid max_total_exposure_usdc: {}", e)))?,
+        max_daily_loss_usdc: Decimal::from_str(&row.get::<String, _>("max_daily_loss_usdc"))
+            .map_err(|e| ApiError::Internal(format!("Invalid max_daily_loss_usdc: {}", e)))?,
+        max_slippage_bps: row.get("max_slippage_bps"),
+        min_liquidity_usdc: Decimal::from_str(&row.get::<String, _>("min_liquidity_usdc"))
+            .map_err(|e| ApiError::Internal(format!("Invalid min_liquidity_usdc: {}", e)))?,
+        session_key_id: row.get("session_key_id"),
+        session_key_required: row.get("session_key_required"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    })
+}
+
+/// Update relationship status.
+pub async fn update_relationship_status(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    status: &str,
+) -> Result<()> {
+    let result = sqlx::query(
+        r#"
+        UPDATE copy_relationships
+        SET status = $1::relationship_status
+        WHERE id = $2
+        "#,
+    )
+    .bind(status)
+    .bind(relationship_id)
+    .execute(pool)
+    .await?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound(format!(
+            "Relationship {} not found",
+            relationship_id
+        )));
+    }
+
+    Ok(())
+}
+
+/// Link a session key to a relationship.
+pub async fn link_session_key_to_relationship(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    session_key_id: Uuid,
+) -> Result<()> {
+    let result = sqlx::query(
+        r#"
+        UPDATE copy_relationships
+        SET session_key_id = $1
+        WHERE id = $2
+        "#,
+    )
+    .bind(session_key_id)
+    .bind(relationship_id)
+    .execute(pool)
+    .await?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound(format!(
+            "Relationship {} not found",
+            relationship_id
+        )));
+    }
+
+    Ok(())
+}
+
+/// Create a session key.
+pub async fn create_session_key(
+    pool: &PgPool,
+    follower_wallet_id: Uuid,
+    public_key: String,
+    key_handle: String,
+    policy_hash: String,
+    valid_until: chrono::DateTime<Utc>,
+) -> Result<Uuid> {
+    let row = sqlx::query(
+        r#"
+        INSERT INTO session_keys (
+            follower_wallet_id,
+            public_key,
+            key_handle,
+            valid_from,
+            valid_until,
+            policy_hash
+        )
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING id
+        "#,
+    )
+    .bind(follower_wallet_id)
+    .bind(public_key)
+    .bind(key_handle)
+    .bind(Utc::now())
+    .bind(valid_until)
+    .bind(policy_hash)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row.get("id"))
+}
+
+/// Get relationship status with recent plans and orders.
+pub async fn get_relationship_status(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<RelationshipStatusResponse> {
+    // Get relationship
+    let relationship = get_relationship(pool, relationship_id).await?;
+
+    // Get recent plans (last 10)
+    let plan_rows = sqlx::query(
+        r#"
+        SELECT
+            id,
+            reason::text as reason,
+            created_at
+        FROM rebalance_plans
+        WHERE relationship_id = $1
+        ORDER BY created_at DESC
+        LIMIT 10
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_all(pool)
+    .await?;
+
+    let recent_plans: Vec<PlanSummary> = plan_rows
+        .into_iter()
+        .map(|row| PlanSummary {
+            id: row.get("id"),
+            reason: row.get("reason"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+
+    // Get recent orders (last 20)
+    let order_rows = sqlx::query(
+        r#"
+        SELECT
+            id,
+            client_order_id,
+            token_id,
+            market_id,
+            side::text as side,
+            size::text as size,
+            limit_price::text as limit_price,
+            status::text as status,
+            created_at,
+            updated_at
+        FROM orders
+        WHERE relationship_id = $1
+        ORDER BY created_at DESC
+        LIMIT 20
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_all(pool)
+    .await?;
+
+    let recent_orders: Vec<OrderSummary> = order_rows
+        .into_iter()
+        .map(|row| {
+            let size_str: String = row.get("size");
+            let limit_price_str: String = row.get("limit_price");
+            OrderSummary {
+                id: row.get("id"),
+                client_order_id: row.get("client_order_id"),
+                token_id: row.get("token_id"),
+                market_id: row.get("market_id"),
+                side: row.get("side"),
+                size: Decimal::from_str(&size_str)
+                    .unwrap_or(Decimal::ZERO),
+                limit_price: Decimal::from_str(&limit_price_str)
+                    .unwrap_or(Decimal::ZERO),
+                status: row.get("status"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            }
+        })
+        .collect();
+
+    Ok(RelationshipStatusResponse {
+        relationship,
+        recent_plans,
+        recent_orders,
+    })
+}
+
+/// Get risk limits from a relationship for session key policy.
+pub async fn get_relationship_risk_limits(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<(Decimal, Decimal, Decimal)> {
+    let row = sqlx::query(
+        r#"
+        SELECT
+            max_per_market_usdc::text as max_per_market_usdc,
+            max_total_exposure_usdc::text as max_total_exposure_usdc,
+            max_daily_loss_usdc::text as max_daily_loss_usdc
+        FROM copy_relationships
+        WHERE id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Relationship {} not found", relationship_id))
+    })?;
+
+    let max_per_market = Decimal::from_str(&row.get::<String, _>("max_per_market_usdc"))
+        .map_err(|e| ApiError::Internal(format!("Invalid max_per_market_usdc: {}", e)))?;
+    let max_total = Decimal::from_str(&row.get::<String, _>("max_total_exposure_usdc"))
+        .map_err(|e| ApiError::Internal(format!("Invalid max_total_exposure_usdc: {}", e)))?;
+    let max_daily_loss = Decimal::from_str(&row.get::<String, _>("max_daily_loss_usdc"))
+        .map_err(|e| ApiError::Internal(format!("Invalid max_daily_loss_usdc: {}", e)))?;
+
+    Ok((max_per_market, max_total, max_daily_loss))
+}
+
+/// Check if a session key is valid (not expired, not revoked).
+pub async fn is_session_key_valid(pool: &PgPool, session_key_id: Uuid) -> Result<bool> {
+    let row = sqlx::query(
+        r#"
+        SELECT
+            valid_until,
+            revoked_at
+        FROM session_keys
+        WHERE id = $1
+        "#,
+    )
+    .bind(session_key_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Session key {} not found", session_key_id))
+    })?;
+
+    let now = Utc::now();
+    let valid_until: chrono::DateTime<Utc> = row.get("valid_until");
+    let revoked_at: Option<chrono::DateTime<Utc>> = row.get("revoked_at");
+
+    // Check if revoked
+    if let Some(revoked) = revoked_at {
+        if now >= revoked {
+            return Ok(false);
+        }
+    }
+
+    // Check if expired
+    if now >= valid_until {
+        return Ok(false);
+    }
+
+    Ok(true)
+}
+

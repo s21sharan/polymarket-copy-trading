@@ -7,7 +7,7 @@ edition.workspace = true
 tokio = { workspace = true }
 axum = { workspace = true }
 tower = { workspace = true }
-tower-http = { workspace = true }
+tower-http = { workspace = true, features = ["trace"] }
 sqlx = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -18,3 +18,7 @@ chrono = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 dotenv = { workspace = true }
+rust_decimal = { workspace = true }
+risk = { path = "../../crates/risk" }
+signing = { path = "../../crates/signing" }
+sha2 = "0.10"

@@ -1,0 +1,11 @@
+//! API service library.
+
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod handlers;
+pub mod types;
+
+pub use config::Config;
+pub use error::{ApiError, Result};
+
