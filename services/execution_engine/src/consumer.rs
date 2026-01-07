@@ -1,0 +1,337 @@
+//! Main consumer loop for the Execution Engine.
+
+use sqlx::PgPool;
+use std::sync::Arc;
+use tokio::sync::broadcast;
+
+use crate::config::Config;
+use crate::error::Result;
+use crate::order_intent_generator::generate_order_intent;
+use crate::redis_ops;
+use crate::risk_checker::check_risk_for_target;
+use portfolio::Outcome;
+use rust_decimal::Decimal;
+use std::str::FromStr;
+use uuid::Uuid;
+
+/// Target position item from RebalancePlanV1 (parsed from JSON).
+#[derive(Debug, Clone, serde::Deserialize)]
+struct TargetPositionItem {
+    token_id: String,
+    market_id: String,
+    outcome: String, // "YES", "NO", "OTHER"
+    #[serde(with = "rust_decimal::serde::str")]
+    target_position: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    current_position: Decimal,
+    #[serde(with = "rust_decimal::serde::str")]
+    desired_delta: Decimal,
+}
+
+/// RebalancePlanV1 message (parsed from JSON).
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RebalancePlanV1 {
+    schema: String,
+    plan_id: String,
+    relationship_id: String,
+    leader_id: String,
+    follower_id: String,
+    #[serde(with = "rust_decimal::serde::str")]
+    scale: Decimal,
+    targets: Vec<TargetPositionItem>,
+    reason: String,
+    created_at_ms: i64,
+}
+
+/// Run the main consumer loop.
+pub async fn run(
+    config: &Config,
+    db_pool: Arc<PgPool>,
+    redis_conn: &mut redis::aio::MultiplexedConnection,
+    mut shutdown_rx: broadcast::Receiver<()>,
+) -> Result<()> {
+    tracing::info!(
+        consumer_name = %config.consumer_name,
+        max_slippage_bps = config.max_slippage_bps,
+        book_stale_ms = config.book_stale_ms,
+        "Starting consumer loop"
+    );
+
+    loop {
+        // Check for shutdown signal first
+        if shutdown_rx.try_recv().is_ok() {
+            tracing::info!("Shutdown signal received, stopping consumer");
+            break;
+        }
+
+        // Read messages from the stream
+        let messages = match redis_ops::read_rebalance_plans(
+            redis_conn,
+            &config.consumer_name,
+            1, // Process one at a time for simplicity
+            config.read_block_ms,
+        )
+        .await
+        {
+            Ok(msgs) => msgs,
+            Err(e) => {
+                // Check if it's a transient error
+                let is_transient = matches!(
+                    e,
+                    crate::error::ExecutionEngineError::Redis(_)
+                );
+                
+                if is_transient {
+                    tracing::warn!(
+                        error = %e,
+                        "Transient Redis error, retrying after delay"
+                    );
+                    tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+                } else {
+                    tracing::error!(error = %e, "Failed to read from stream");
+                    tokio::time::sleep(tokio::time::Duration::from_millis(1000)).await;
+                }
+                continue;
+            }
+        };
+
+        // Process each message
+        for msg in messages {
+            tracing::debug!(
+                stream_id = %msg.id,
+                "Processing rebalance plan"
+            );
+
+            // Process the plan
+            let process_result = process_plan(
+                config,
+                &db_pool,
+                redis_conn,
+                &msg.plan,
+            ).await;
+            
+            match process_result {
+                Ok(()) => {
+                    // Successfully processed
+                }
+                Err(e) => {
+                    // Check if error is retryable
+                    let is_retryable = matches!(
+                        e,
+                        crate::error::ExecutionEngineError::Database(sqlx::Error::PoolClosed)
+                            | crate::error::ExecutionEngineError::Database(sqlx::Error::Io(_))
+                            | crate::error::ExecutionEngineError::Redis(_)
+                    );
+
+                    if is_retryable {
+                        tracing::warn!(
+                            error = %e,
+                            stream_id = %msg.id,
+                            "Retryable error processing plan, will retry on next read"
+                        );
+                        // Don't ACK - let it be retried
+                        continue;
+                    } else {
+                        tracing::error!(
+                            error = %e,
+                            stream_id = %msg.id,
+                            "Failed to process plan (non-retryable)"
+                        );
+                        // ACK even on non-retryable errors to avoid infinite retries
+                    }
+                }
+            }
+
+            // ACK the message after successful processing or non-retryable errors
+            if let Err(e) = redis_ops::ack_message(redis_conn, &msg.id).await {
+                tracing::error!(
+                    error = %e,
+                    stream_id = %msg.id,
+                    "Failed to ACK message"
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Process a single rebalance plan.
+async fn process_plan(
+    config: &Config,
+    db_pool: &PgPool,
+    redis_conn: &mut redis::aio::MultiplexedConnection,
+    plan_json: &serde_json::Value,
+) -> Result<()> {
+    // Parse the plan
+    let plan: RebalancePlanV1 = serde_json::from_value(plan_json.clone())
+        .map_err(|e| crate::error::ExecutionEngineError::Json(e))?;
+
+    let plan_id = Uuid::parse_str(&plan.plan_id)
+        .map_err(|e| crate::error::ExecutionEngineError::InvalidBookCache(
+            format!("Invalid plan_id: {}", e)
+        ))?;
+
+    let relationship_id = Uuid::parse_str(&plan.relationship_id)
+        .map_err(|e| crate::error::ExecutionEngineError::InvalidBookCache(
+            format!("Invalid relationship_id: {}", e)
+        ))?;
+
+    tracing::debug!(
+        plan_id = %plan_id,
+        relationship_id = %relationship_id,
+        target_count = plan.targets.len(),
+        "Processing rebalance plan"
+    );
+
+    // Process each target
+    for target in &plan.targets {
+        // Get book cache
+        let book = match redis_ops::get_book_cache(redis_conn, &target.token_id).await? {
+            Some(book) => book,
+            None => {
+                tracing::warn!(
+                    token_id = %target.token_id,
+                    "Book cache not found, skipping target"
+                );
+                continue;
+            }
+        };
+
+        // Convert outcome string to Outcome enum
+        let outcome = match target.outcome.as_str() {
+            "YES" => Outcome::Yes,
+            "NO" => Outcome::No,
+            "OTHER" | _ => Outcome::Other,
+        };
+
+        // Run risk check
+        let risk_result = check_risk_for_target(
+            db_pool,
+            redis_conn,
+            relationship_id,
+            &target.token_id,
+            &target.market_id,
+            outcome,
+            target.desired_delta,
+            &book,
+        ).await?;
+
+        match risk_result {
+            risk::RiskCheckResult::Approved => {
+                // Generate order intent
+                let intent = match generate_order_intent(
+                    plan_id,
+                    relationship_id,
+                    target.market_id.clone(),
+                    target.token_id.clone(),
+                    target.desired_delta,
+                    &book,
+                    config.max_slippage_bps,
+                    config.book_stale_ms,
+                ) {
+                    Ok(intent) => intent,
+                    Err(e) => {
+                        tracing::warn!(
+                            error = %e,
+                            token_id = %target.token_id,
+                            "Failed to generate order intent, skipping"
+                        );
+                        continue;
+                    }
+                };
+
+                // Publish order intent
+                match redis_ops::publish_order_intent(redis_conn, &intent).await {
+                    Ok(stream_id) => {
+                        tracing::info!(
+                            client_order_id = %intent.client_order_id,
+                            plan_id = %plan_id,
+                            token_id = %target.token_id,
+                            side = ?intent.side,
+                            size = %intent.size,
+                            stream_id = %stream_id,
+                            "Published order intent"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            error = %e,
+                            client_order_id = %intent.client_order_id,
+                            "Failed to publish order intent"
+                        );
+                    }
+                }
+            }
+            risk::RiskCheckResult::Rejected { reason } => {
+                tracing::warn!(
+                    plan_id = %plan_id,
+                    relationship_id = %relationship_id,
+                    token_id = %target.token_id,
+                    reason = %reason,
+                    "Risk check rejected, skipping target"
+                );
+                // Optionally emit to system.alert.v1 stream here
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_target_position_item_deserialization() {
+        let json = r#"
+        {
+            "token_id": "token_123",
+            "market_id": "market_456",
+            "outcome": "YES",
+            "target_position": "10.5",
+            "current_position": "5.0",
+            "desired_delta": "5.5"
+        }
+        "#;
+
+        let target: TargetPositionItem = serde_json::from_str(json).unwrap();
+        assert_eq!(target.token_id, "token_123");
+        assert_eq!(target.market_id, "market_456");
+        assert_eq!(target.outcome, "YES");
+        assert_eq!(target.desired_delta, Decimal::from_str("5.5").unwrap());
+    }
+
+    #[test]
+    fn test_rebalance_plan_v1_deserialization() {
+        let json = r#"
+        {
+            "schema": "RebalancePlanV1",
+            "plan_id": "550e8400-e29b-41d4-a716-446655440000",
+            "relationship_id": "550e8400-e29b-41d4-a716-446655440001",
+            "leader_id": "550e8400-e29b-41d4-a716-446655440002",
+            "follower_id": "550e8400-e29b-41d4-a716-446655440003",
+            "scale": "0.5",
+            "targets": [
+                {
+                    "token_id": "token_123",
+                    "market_id": "market_456",
+                    "outcome": "YES",
+                    "target_position": "10.5",
+                    "current_position": "5.0",
+                    "desired_delta": "5.5"
+                }
+            ],
+            "reason": "leader_delta",
+            "created_at_ms": 1234567890
+        }
+        "#;
+
+        let plan: RebalancePlanV1 = serde_json::from_str(json).unwrap();
+        assert_eq!(plan.schema, "RebalancePlanV1");
+        assert_eq!(plan.targets.len(), 1);
+        assert_eq!(plan.targets[0].token_id, "token_123");
+    }
+}
+
