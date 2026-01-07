@@ -19,6 +19,7 @@ tracing-subscriber = { workspace = true }
 dotenv = { workspace = true }
 rust_decimal = { workspace = true }
 rust_decimal_macros = "1.33"
+async-trait = { workspace = true }
 contracts = { path = "../../crates/contracts" }
 chain = { path = "../../crates/chain" }
 portfolio = { path = "../../crates/portfolio" }
