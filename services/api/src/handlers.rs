@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::db;
 use crate::error::{ApiError, Result};
+use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
     ActivateRelationshipRequest, CreateRelationshipRequest, CreateRelationshipResponse,
     CreateSessionKeyRequest, CreateSessionKeyResponse, LeaderResponse,
@@ -89,10 +90,19 @@ pub async fn create_relationship(
 }
 
 /// Create a session key.
+///
+/// Wallet addresses are normalized to lowercase for storage.
 pub async fn create_session_key(
     State(pool): State<PgPool>,
     Json(req): Json<CreateSessionKeyRequest>,
 ) -> Result<Json<CreateSessionKeyResponse>> {
+    // Validate address format
+    contracts::normalize_address(&req.follower_wallet_address)
+        .map_err(|e| ApiError::Validation(format!("Invalid wallet address: {}", e)))?;
+    
+    // Look up wallet by address (will return error if not found)
+    let follower_wallet_id = db::get_wallet_by_address(&pool, &req.follower_wallet_address).await?;
+
     let expiry_days = req.expiry_days.unwrap_or(7);
     let valid_until = Utc::now() + Duration::days(expiry_days as i64);
 
@@ -175,7 +185,7 @@ pub async fn create_session_key(
     // Create session key in database
     let session_key_id = db::create_session_key(
         &pool,
-        req.follower_wallet_id,
+        follower_wallet_id,
         public_key.clone(),
         key_handle.clone(),
         policy_hash,
@@ -205,10 +215,13 @@ pub async fn create_session_key(
 }
 
 /// Activate a relationship.
+///
+/// Performs on-chain verification of session key authorization unless
+/// `skip_verification` is set to true (for testing only).
 pub async fn activate_relationship(
     State(pool): State<PgPool>,
     Path(relationship_id): Path<Uuid>,
-    Json(_req): Json<ActivateRelationshipRequest>,
+    Json(req): Json<ActivateRelationshipRequest>,
 ) -> Result<Json<serde_json::Value>> {
     // Get relationship to check current status
     let relationship = db::get_relationship(&pool, relationship_id).await?;
@@ -233,11 +246,37 @@ pub async fn activate_relationship(
     // Verify session key is set and valid
     if relationship.session_key_required {
         if let Some(session_key_id) = relationship.session_key_id {
+            // Check database validity (expiry, revocation)
             let is_valid = db::is_session_key_valid(&pool, session_key_id).await?;
             if !is_valid {
                 return Err(ApiError::Validation(
                     "Session key is expired or revoked".to_string(),
                 ));
+            }
+
+            // Perform on-chain verification unless skipped
+            if !req.skip_verification {
+                // Get session key details
+                let (session_key_address, policy_hash) =
+                    db::get_session_key_details(&pool, session_key_id).await?;
+
+                // Get follower wallet address
+                let follower_wallet_address =
+                    db::get_follower_wallet_address_for_relationship(&pool, relationship_id)
+                        .await?;
+
+                // Create on-chain verifier
+                let verifier = OnChainVerifier::from_env()
+                    .map_err(|e| ApiError::Config(format!("Failed to create verifier: {}", e)))?;
+
+                // Verify session key authorization on-chain
+                verifier
+                    .verify_session_key_authorization(
+                        &follower_wallet_address,
+                        &session_key_address,
+                        &policy_hash,
+                    )
+                    .await?;
             }
         } else {
             return Err(ApiError::Validation(

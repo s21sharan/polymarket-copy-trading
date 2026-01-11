@@ -27,3 +27,6 @@ sha3 = "0.10"
 k256 = { version = "0.13", features = ["ecdsa", "arithmetic"] }
 hex = "0.4"
 rand = "0.8"
+alloy = { workspace = true }
+chain = { path = "../../crates/chain" }
+contracts = { path = "../../crates/contracts" }

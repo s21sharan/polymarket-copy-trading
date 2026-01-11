@@ -31,6 +31,18 @@ pub enum ApiError {
 
     #[error("Internal error: {0}")]
     Internal(String),
+
+    #[error("On-chain verification error: {0}")]
+    OnChainVerification(String),
+
+    #[error("Session key not authorized on-chain: {0}")]
+    SessionKeyNotAuthorized(String),
+
+    #[error("Policy hash mismatch: expected {expected}, got {got}")]
+    PolicyHashMismatch { expected: String, got: String },
+
+    #[error("Smart wallet contract interaction failed: {0}")]
+    SmartWalletError(String),
 }
 
 impl IntoResponse for ApiError {
@@ -50,6 +62,25 @@ impl IntoResponse for ApiError {
             ApiError::Internal(msg) => {
                 tracing::error!("Internal error: {}", msg);
                 (StatusCode::INTERNAL_SERVER_ERROR, msg)
+            }
+            ApiError::OnChainVerification(msg) => {
+                tracing::error!("On-chain verification error: {}", msg);
+                (StatusCode::BAD_REQUEST, format!("On-chain verification failed: {}", msg))
+            }
+            ApiError::SessionKeyNotAuthorized(msg) => {
+                tracing::warn!("Session key not authorized: {}", msg);
+                (StatusCode::FORBIDDEN, msg)
+            }
+            ApiError::PolicyHashMismatch { expected, got } => {
+                tracing::warn!("Policy hash mismatch: expected {}, got {}", expected, got);
+                (
+                    StatusCode::BAD_REQUEST,
+                    format!("Policy hash mismatch: expected {}, got {}", expected, got),
+                )
+            }
+            ApiError::SmartWalletError(msg) => {
+                tracing::error!("Smart wallet error: {}", msg);
+                (StatusCode::BAD_GATEWAY, format!("Smart wallet interaction failed: {}", msg))
             }
         };
 

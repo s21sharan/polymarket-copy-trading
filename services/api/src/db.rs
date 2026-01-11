@@ -101,6 +101,32 @@ pub async fn get_user_or_create(pool: &PgPool, email: &str) -> Result<Uuid> {
     Ok(row.get("id"))
 }
 
+/// Get wallet ID by address (returns error if not found).
+pub async fn get_wallet_by_address(
+    pool: &PgPool,
+    wallet_address: &str,
+) -> Result<Uuid> {
+    let row = sqlx::query(
+        r#"
+        SELECT id
+        FROM wallets
+        WHERE chain = 'polygon' AND wallet_address = $1
+        "#,
+    )
+    .bind(wallet_address.to_lowercase())
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!(
+            "Wallet not found for address: {}",
+            wallet_address
+        ))
+    })?;
+
+    Ok(row.get("id"))
+}
+
 /// Get or create a wallet by address.
 pub async fn get_wallet_or_create(
     pool: &PgPool,
@@ -504,6 +530,58 @@ pub async fn get_relationship_risk_limits(
         .map_err(|e| ApiError::Internal(format!("Invalid max_daily_loss_usdc: {}", e)))?;
 
     Ok((max_per_market, max_total, max_daily_loss))
+}
+
+/// Get session key details by ID.
+pub async fn get_session_key_details(
+    pool: &PgPool,
+    session_key_id: Uuid,
+) -> Result<(String, String)> {
+    let row = sqlx::query(
+        r#"
+        SELECT
+            public_key,
+            policy_hash
+        FROM session_keys
+        WHERE id = $1
+        "#,
+    )
+    .bind(session_key_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Session key {} not found", session_key_id))
+    })?;
+
+    let public_key: String = row.get("public_key");
+    let policy_hash: String = row.get("policy_hash");
+
+    Ok((public_key, policy_hash))
+}
+
+/// Get follower wallet address for a relationship.
+pub async fn get_follower_wallet_address_for_relationship(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<String> {
+    let row = sqlx::query(
+        r#"
+        SELECT w.wallet_address
+        FROM copy_relationships cr
+        JOIN wallets w ON w.id = cr.follower_wallet_id
+        WHERE cr.id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Relationship {} not found", relationship_id))
+    })?;
+
+    Ok(row.get("wallet_address"))
 }
 
 /// Check if a session key is valid (not expired, not revoked).

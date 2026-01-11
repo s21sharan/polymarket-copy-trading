@@ -43,8 +43,8 @@ pub struct CreateRelationshipResponse {
 /// Request to create a session key.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateSessionKeyRequest {
-    /// Follower wallet ID.
-    pub follower_wallet_id: Uuid,
+    /// Follower wallet address (0x...).
+    pub follower_wallet_address: String,
 
     /// Optional relationship ID to link the key to.
     pub relationship_id: Option<Uuid>,
@@ -78,6 +78,10 @@ pub struct SessionKeyPolicyResponse {
 pub struct ActivateRelationshipRequest {
     /// Optional proof/enablement data from wallet (for future use).
     pub proof: Option<String>,
+
+    /// Skip on-chain verification (for testing only, default: false).
+    #[serde(default)]
+    pub skip_verification: bool,
 }
 
 /// Leader information response.
