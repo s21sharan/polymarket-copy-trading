@@ -429,6 +429,7 @@ impl SignerService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Sha256, Digest};
     use sqlx::postgres::PgPoolOptions;
     use signing::Signer;
     use uuid::Uuid;
