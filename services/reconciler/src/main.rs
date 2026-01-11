@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use alloy::providers::ProviderBuilder;
 use chain::create_rpc_client;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use std::str::FromStr;
 use tracing::{error, info};
 use tracing_subscriber::{fmt, EnvFilter};
 
@@ -47,9 +48,13 @@ async fn main() -> Result<(), ReconcilerError> {
 
     // Initialize database connection
     info!("Connecting to database...");
+    // Disable statement caching for PgBouncer compatibility (Supabase uses transaction mode)
+    let connect_options = PgConnectOptions::from_str(&config.database_url)
+        .map_err(|e| ReconcilerError::ConfigError(format!("Invalid database URL: {}", e)))?
+        .statement_cache_capacity(0);
     let db_pool = PgPoolOptions::new()
         .max_connections(10)
-        .connect(&config.database_url)
+        .connect_with(connect_options)
         .await
         .map_err(|e| ReconcilerError::InternalError(format!("Database connection failed: {}", e)))?;
     info!("Database connection established");

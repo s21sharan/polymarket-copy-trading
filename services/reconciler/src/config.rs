@@ -235,7 +235,7 @@ mod tests {
         set_required_env_vars();
         clear_optional_env_vars();
 
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
 
         assert_eq!(config.database_url, "postgres://localhost/test");
         assert_eq!(config.redis_url, "redis://localhost:6379");
@@ -281,7 +281,7 @@ mod tests {
             env::set_var("CTF_EXCHANGE_ADDRESS", "0x1234567890123456789012345678901234567890");
         }
 
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
 
         assert_eq!(config.drift_check_interval_secs, 600);
         assert_eq!(config.catchup_check_interval_secs, 120);
@@ -366,7 +366,7 @@ mod tests {
             env::set_var("DRIFT_THRESHOLD_PERCENT", "not_a_number");
         }
 
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         // Should use default when parsing fails
         assert_eq!(config.drift_threshold_percent, dec!(1.0));
     }
@@ -386,7 +386,7 @@ mod tests {
             env::set_var("DRIFT_CHECK_INTERVAL_SECS", "not_a_number");
         }
 
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         // Should use default when parsing fails
         assert_eq!(config.drift_check_interval_secs, 300);
     }
@@ -407,7 +407,7 @@ mod tests {
             // Test "true"
             env::set_var("STARTUP_RESYNC_ENABLED", "true");
         }
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         assert!(config.startup_resync_enabled);
 
         // SAFETY: Tests run with --test-threads=1
@@ -415,7 +415,7 @@ mod tests {
             // Test "TRUE"
             env::set_var("STARTUP_RESYNC_ENABLED", "TRUE");
         }
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         assert!(config.startup_resync_enabled);
 
         // SAFETY: Tests run with --test-threads=1
@@ -423,7 +423,7 @@ mod tests {
             // Test "1"
             env::set_var("STARTUP_RESYNC_ENABLED", "1");
         }
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         assert!(config.startup_resync_enabled);
 
         // SAFETY: Tests run with --test-threads=1
@@ -431,7 +431,7 @@ mod tests {
             // Test "false"
             env::set_var("STARTUP_RESYNC_ENABLED", "false");
         }
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         assert!(!config.startup_resync_enabled);
 
         // SAFETY: Tests run with --test-threads=1
@@ -439,7 +439,7 @@ mod tests {
             // Test "0"
             env::set_var("STARTUP_RESYNC_ENABLED", "0");
         }
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         assert!(!config.startup_resync_enabled);
 
         // SAFETY: Tests run with --test-threads=1
@@ -447,7 +447,7 @@ mod tests {
             // Test random value (should be false)
             env::set_var("STARTUP_RESYNC_ENABLED", "maybe");
         }
-        let config = Config::from_env().unwrap();
+        let config = Config::from_env_no_dotenv().unwrap();
         assert!(!config.startup_resync_enabled);
     }
 
