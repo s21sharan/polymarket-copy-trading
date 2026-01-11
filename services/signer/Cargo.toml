@@ -3,6 +3,10 @@ name = "signer"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "keygen"
+path = "src/bin/keygen.rs"
+
 [dependencies]
 tokio = { workspace = true }
 sqlx = { workspace = true }

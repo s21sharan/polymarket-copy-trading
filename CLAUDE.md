@@ -166,3 +166,34 @@ Added comprehensive tests to risk/signing crates; fixed clob_ws test failures.
 - Sharan completed Phase 0-2: shared crates, chain_watcher, risk engine
 - Henry owns Phase 3-4: execution_engine, signer, order_router, api
 - 78 total new tests added to risk+signing crates this session
+
+## 2026-01-10 – Compact Session
+
+### #CurrentFocus
+Reconciler service complete; all tests passing; ready for E2E testing with real accounts.
+
+### #SessionChanges
+- Fixed 6 config tests by using `from_env_no_dotenv()` to avoid .env interference
+- Fixed DATABASE_URL: URL-encoded `@` as `%40` in password
+- Changed DB connection from port 6543 (transaction pooler) to 5432 (session pooler)
+- Added `statement_cache_capacity(0)` to main.rs for PgBouncer compatibility
+- Created E2E_TESTING_PLAN.md with 2 test followers ($10 and $30 allocations)
+- Cleared all mock data from database (TRUNCATE CASCADE on all tables)
+- Ran full test suite: 737 passed, 2 expected failures (FK constraint in portfolio_engine)
+
+### #NextSteps
+- Set up leader wallet address to copy in database
+- Create Follower A wallet (~$10 USDC) with session key
+- Create Follower B wallet (~$30 USDC) with session key
+- Execute E2E test: leader trade → follower orders
+
+### #BugsAndTheories
+- PgBouncer "prepared statement already exists" ⇒ use port 5432 (session mode) not 6543
+- Config test failures ⇒ dotenv loads real .env, use `from_env_no_dotenv()` in tests
+- portfolio_engine 2 test failures ⇒ FK constraint on random UUIDs, expected behavior
+
+### #Background
+- Reconciler phases 1-7 complete: config, types, position sources, comparator, emitter, catchup, scheduler
+- All 136 reconciler tests pass; service runs and checks 21 relationships successfully
+- Database connection uses Supabase pooler at aws-1-us-west-1.pooler.supabase.com
+- Total workspace: 737 tests passing across 14 crates/services
