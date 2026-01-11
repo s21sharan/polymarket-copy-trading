@@ -66,7 +66,7 @@ mod tests {
 
         // Set required vars
         unsafe {
-            env::set_var("REDIS_URL", "redis://localhost:6379");
+            env::set_var("REDIS_URL", "redis://127.0.0.1:6379");
             env::set_var("DATABASE_URL", "postgresql://localhost/test");
 
             // Remove optional vars to test defaults
@@ -198,7 +198,7 @@ mod tests {
         // Set invalid number
         unsafe {
             env::set_var("PING_INTERVAL_SECS", "not_a_number");
-            env::set_var("REDIS_URL", "redis://localhost:6379");
+            env::set_var("REDIS_URL", "redis://127.0.0.1:6379");
             env::set_var("DATABASE_URL", "postgresql://localhost/test");
         }
 
