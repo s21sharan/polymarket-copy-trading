@@ -5,12 +5,15 @@
 use async_trait::async_trait;
 use rust_decimal::Decimal;
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use alloy::network::Network;
 use alloy::primitives::{Address, U256};
 use alloy::providers::Provider;
 use alloy::sol;
+use alloy::transports::Transport;
 
 use crate::error::{ReconcilerError, Result};
 use crate::types::{Outcome, PositionWithMarket};
@@ -51,17 +54,20 @@ fn parse_address(addr: &str) -> Result<Address> {
 }
 
 /// On-chain position source for reading positions from Polygon RPC.
-pub struct OnchainPositionSource<P> {
+pub struct OnchainPositionSource<P, T = (), N = ()> {
     provider: Arc<P>,
     ctf_contract: Address,
     /// Cache of token_id -> (market_id, outcome) for position metadata.
     /// In production, this would be populated from the database.
     token_metadata: HashMap<String, (String, Outcome)>,
+    _phantom: PhantomData<(T, N)>,
 }
 
-impl<P> OnchainPositionSource<P>
+impl<P, T, N> OnchainPositionSource<P, T, N>
 where
-    P: Provider + Clone + 'static,
+    T: Transport + Clone,
+    N: Network,
+    P: Provider<T, N> + Clone + 'static,
 {
     /// Create a new on-chain position source.
     pub fn new(provider: Arc<P>, ctf_contract: Address) -> Self {
@@ -69,6 +75,7 @@ where
             provider,
             ctf_contract,
             token_metadata: HashMap::new(),
+            _phantom: PhantomData,
         }
     }
 
@@ -132,9 +139,11 @@ where
 }
 
 #[async_trait]
-impl<P> PositionSource for OnchainPositionSource<P>
+impl<P, T, N> PositionSource for OnchainPositionSource<P, T, N>
 where
-    P: Provider + Clone + 'static,
+    T: Transport + Clone,
+    N: Network,
+    P: Provider<T, N> + Clone + 'static,
 {
     /// Get all positions for a wallet address.
     ///
