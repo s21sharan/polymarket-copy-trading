@@ -1,30 +1,73 @@
-//! EIP-712 typed data builder for order signing.
+//! EIP-712 typed data builder for Polymarket order signing.
+//!
+//! Implements the exact EIP-712 format required by Polymarket's CTF Exchange.
+//! Reference: https://github.com/Polymarket/py-clob-client
 
-use crate::error::{Result, OrderRouterError};
+use crate::error::Result;
 use crate::types::OrderIntentV1;
 use clob::Side;
+use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use signing::TypedData;
 
-/// Build EIP-712 typed data for an order.
-/// 
-/// For MVP, this uses a placeholder structure. The actual EIP-712 format
-/// will be determined based on Polymarket's requirements.
+/// Polymarket CTF Exchange contract address on Polygon.
+pub const EXCHANGE_ADDRESS: &str = "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E";
+
+/// Polymarket Neg Risk CTF Exchange contract address on Polygon.
+pub const NEG_RISK_EXCHANGE_ADDRESS: &str = "0xC5d563A36AE78145C45a50134d48A1215220f80a";
+
+/// Polymarket operator address (taker for most orders).
+pub const OPERATOR_ADDRESS: &str = "0x0000000000000000000000000000000000000000";
+
+/// USDC decimals (6 decimals).
+const USDC_DECIMALS: u32 = 6;
+
+/// Conditional token decimals (6 decimals).
+const TOKEN_DECIMALS: u32 = 6;
+
+/// Default fee rate in basis points.
+const DEFAULT_FEE_RATE_BPS: u64 = 0;
+
+/// EOA signature type.
+const SIGNATURE_TYPE_EOA: u8 = 0;
+
+/// Build EIP-712 typed data for a Polymarket order.
+///
+/// The order format follows Polymarket's CTF Exchange specification:
+/// - Domain: "Polymarket CTF Exchange" v1 on Polygon (chainId 137)
+/// - Order struct with 12 fields including maker/taker amounts, expiration, etc.
 pub fn build_typed_data_for_order(
     intent: &OrderIntentV1,
     follower_wallet: &str,
 ) -> Result<TypedData> {
-    let side_str = match intent.side {
-        Side::Buy => "BUY",
-        Side::Sell => "SELL",
+    // Convert side to uint8 (0 = BUY, 1 = SELL)
+    let side: u8 = match intent.side {
+        Side::Buy => 0,
+        Side::Sell => 1,
     };
 
-    // Placeholder EIP-712 structure for MVP
+    // Calculate maker and taker amounts based on side
+    // For BUY: maker pays USDC, receives tokens
+    // For SELL: maker pays tokens, receives USDC
+    let (maker_amount, taker_amount) = calculate_amounts(
+        intent.size,
+        intent.limit_price,
+        &intent.side,
+    );
+
+    // Generate random salt for order uniqueness
+    let salt = generate_salt();
+
+    // Convert expiration from milliseconds to seconds
+    let expiration = intent.expires_at_ms / 1000;
+
+    // Build the EIP-712 typed data
     let typed_data = TypedData {
         domain: serde_json::json!({
-            "name": "Polymarket",
+            "name": "Polymarket CTF Exchange",
             "version": "1",
-            "chainId": 137,  // Polygon
-            "verifyingContract": "0x0000000000000000000000000000000000000000"  // Placeholder
+            "chainId": 137,
+            "verifyingContract": EXCHANGE_ADDRESS
         }),
         types: serde_json::json!({
             "EIP712Domain": [
@@ -34,25 +77,80 @@ pub fn build_typed_data_for_order(
                 {"name": "verifyingContract", "type": "address"}
             ],
             "Order": [
+                {"name": "salt", "type": "uint256"},
                 {"name": "maker", "type": "address"},
-                {"name": "tokenId", "type": "string"},
-                {"name": "side", "type": "string"},
-                {"name": "size", "type": "string"},
-                {"name": "price", "type": "string"},
-                {"name": "expiresAt", "type": "uint256"}
+                {"name": "signer", "type": "address"},
+                {"name": "taker", "type": "address"},
+                {"name": "tokenId", "type": "uint256"},
+                {"name": "makerAmount", "type": "uint256"},
+                {"name": "takerAmount", "type": "uint256"},
+                {"name": "expiration", "type": "uint256"},
+                {"name": "nonce", "type": "uint256"},
+                {"name": "feeRateBps", "type": "uint256"},
+                {"name": "side", "type": "uint8"},
+                {"name": "signatureType", "type": "uint8"}
             ]
         }),
         message: serde_json::json!({
+            "salt": salt.to_string(),
             "maker": follower_wallet,
+            "signer": follower_wallet,
+            "taker": OPERATOR_ADDRESS,
             "tokenId": intent.token_id,
-            "side": side_str,
-            "size": intent.size.to_string(),
-            "price": intent.limit_price.to_string(),
-            "expiresAt": intent.expires_at_ms.to_string()
+            "makerAmount": maker_amount.to_string(),
+            "takerAmount": taker_amount.to_string(),
+            "expiration": expiration.to_string(),
+            "nonce": "0",
+            "feeRateBps": DEFAULT_FEE_RATE_BPS.to_string(),
+            "side": side,
+            "signatureType": SIGNATURE_TYPE_EOA
         }),
     };
 
     Ok(typed_data)
+}
+
+/// Calculate maker and taker amounts based on order side.
+///
+/// For BUY orders:
+/// - makerAmount = size * price (USDC being spent)
+/// - takerAmount = size (tokens being received)
+///
+/// For SELL orders:
+/// - makerAmount = size (tokens being sold)
+/// - takerAmount = size * price (USDC being received)
+fn calculate_amounts(size: Decimal, price: Decimal, side: &Side) -> (u128, u128) {
+    let scale_usdc = Decimal::from(10u64.pow(USDC_DECIMALS));
+    let scale_token = Decimal::from(10u64.pow(TOKEN_DECIMALS));
+
+    match side {
+        Side::Buy => {
+            // Buying tokens: pay USDC, receive tokens
+            let usdc_amount = (size * price * scale_usdc).to_u128().unwrap_or(0);
+            let token_amount = (size * scale_token).to_u128().unwrap_or(0);
+            (usdc_amount, token_amount)
+        }
+        Side::Sell => {
+            // Selling tokens: pay tokens, receive USDC
+            let token_amount = (size * scale_token).to_u128().unwrap_or(0);
+            let usdc_amount = (size * price * scale_usdc).to_u128().unwrap_or(0);
+            (token_amount, usdc_amount)
+        }
+    }
+}
+
+/// Generate a random salt for order uniqueness.
+fn generate_salt() -> u128 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+
+    // Combine timestamp with random component
+    let random: u64 = rand::random();
+    ((timestamp as u128) << 64) | (random as u128)
 }
 
 #[cfg(test)]
@@ -69,11 +167,11 @@ mod tests {
             plan_id: Uuid::new_v4(),
             relationship_id: Uuid::new_v4(),
             market_id: "mkt_123".to_string(),
-            token_id: "token_456".to_string(),
+            token_id: "12345".to_string(),
             side: clob::Side::Buy,
-            size: dec!(1.5),
+            size: dec!(10),
             order_type: clob::OrderType::Fak,
-            limit_price: dec!(0.62),
+            limit_price: dec!(0.50),
             max_slippage_bps: 75,
             expires_at_ms: 1730000002500,
         };
@@ -81,17 +179,41 @@ mod tests {
         let wallet = "0x1234567890123456789012345678901234567890";
         let typed_data = build_typed_data_for_order(&intent, wallet).unwrap();
 
-        // Verify structure
-        assert!(typed_data.domain.get("name").is_some());
-        assert!(typed_data.domain.get("chainId").is_some());
+        // Verify domain
+        assert_eq!(
+            typed_data.domain.get("name").unwrap().as_str().unwrap(),
+            "Polymarket CTF Exchange"
+        );
+        assert_eq!(
+            typed_data.domain.get("chainId").unwrap().as_u64().unwrap(),
+            137
+        );
+        assert_eq!(
+            typed_data.domain.get("verifyingContract").unwrap().as_str().unwrap(),
+            EXCHANGE_ADDRESS
+        );
+
+        // Verify Order type exists
         assert!(typed_data.types.get("Order").is_some());
+        let order_types = typed_data.types.get("Order").unwrap().as_array().unwrap();
+        assert_eq!(order_types.len(), 12);
+
+        // Verify message fields
         assert_eq!(
             typed_data.message.get("maker").unwrap().as_str().unwrap(),
             wallet
         );
         assert_eq!(
-            typed_data.message.get("tokenId").unwrap().as_str().unwrap(),
-            "token_456"
+            typed_data.message.get("signer").unwrap().as_str().unwrap(),
+            wallet
+        );
+        assert_eq!(
+            typed_data.message.get("taker").unwrap().as_str().unwrap(),
+            OPERATOR_ADDRESS
+        );
+        assert_eq!(
+            typed_data.message.get("side").unwrap().as_u64().unwrap(),
+            0 // BUY
         );
     }
 
@@ -103,9 +225,9 @@ mod tests {
             plan_id: Uuid::new_v4(),
             relationship_id: Uuid::new_v4(),
             market_id: "mkt_123".to_string(),
-            token_id: "token_456".to_string(),
+            token_id: "67890".to_string(),
             side: clob::Side::Sell,
-            size: dec!(2),
+            size: dec!(20),
             order_type: clob::OrderType::Gtc,
             limit_price: dec!(0.75),
             max_slippage_bps: 50,
@@ -116,13 +238,46 @@ mod tests {
         let typed_data = build_typed_data_for_order(&intent, wallet).unwrap();
 
         assert_eq!(
-            typed_data.message.get("side").unwrap().as_str().unwrap(),
-            "SELL"
-        );
-        assert_eq!(
-            typed_data.message.get("size").unwrap().as_str().unwrap(),
-            "2"
+            typed_data.message.get("side").unwrap().as_u64().unwrap(),
+            1 // SELL
         );
     }
-}
 
+    #[test]
+    fn test_calculate_amounts_buy() {
+        // Buy 10 tokens at $0.50 each
+        let (maker_amount, taker_amount) = calculate_amounts(
+            dec!(10),
+            dec!(0.50),
+            &Side::Buy,
+        );
+
+        // makerAmount = 10 * 0.50 * 1e6 = 5,000,000 (USDC)
+        assert_eq!(maker_amount, 5_000_000);
+        // takerAmount = 10 * 1e6 = 10,000,000 (tokens)
+        assert_eq!(taker_amount, 10_000_000);
+    }
+
+    #[test]
+    fn test_calculate_amounts_sell() {
+        // Sell 10 tokens at $0.75 each
+        let (maker_amount, taker_amount) = calculate_amounts(
+            dec!(10),
+            dec!(0.75),
+            &Side::Sell,
+        );
+
+        // makerAmount = 10 * 1e6 = 10,000,000 (tokens)
+        assert_eq!(maker_amount, 10_000_000);
+        // takerAmount = 10 * 0.75 * 1e6 = 7,500,000 (USDC)
+        assert_eq!(taker_amount, 7_500_000);
+    }
+
+    #[test]
+    fn test_salt_uniqueness() {
+        let salt1 = generate_salt();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        let salt2 = generate_salt();
+        assert_ne!(salt1, salt2);
+    }
+}

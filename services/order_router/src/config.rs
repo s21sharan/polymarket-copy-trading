@@ -27,6 +27,15 @@ pub struct Config {
 
     /// CLOB REST API base URL.
     pub clob_rest_url: String,
+
+    /// Polymarket API key for CLOB authentication.
+    pub poly_api_key: Option<String>,
+
+    /// Polymarket API secret for signing requests.
+    pub poly_api_secret: Option<String>,
+
+    /// Polymarket API passphrase.
+    pub poly_api_passphrase: Option<String>,
 }
 
 impl Config {
@@ -40,6 +49,9 @@ impl Config {
     /// - `CONSUMER_NAME`: Consumer name (default: "order_router")
     /// - `READ_BLOCK_MS`: Block time for XREADGROUP (default: 5000)
     /// - `CLOB_REST_URL`: CLOB REST API URL (default: "https://clob.polymarket.com")
+    /// - `POLY_API_KEY`: Polymarket API key
+    /// - `POLY_SECRET`: Polymarket API secret
+    /// - `POLY_PASSPHRASE`: Polymarket API passphrase
     pub fn from_env() -> Result<Self> {
         let database_url = env::var("DATABASE_URL")
             .map_err(|_| OrderRouterError::Config("DATABASE_URL is required".to_string()))?;
@@ -58,12 +70,20 @@ impl Config {
         let clob_rest_url = env::var("CLOB_REST_URL")
             .unwrap_or_else(|_| DEFAULT_CLOB_REST_URL.to_string());
 
+        // Polymarket API credentials (optional but needed for real trading)
+        let poly_api_key = env::var("POLY_API_KEY").ok().map(|s| s.trim().to_string());
+        let poly_api_secret = env::var("POLY_SECRET").ok().map(|s| s.trim().to_string());
+        let poly_api_passphrase = env::var("POLY_PASSPHRASE").ok().map(|s| s.trim().to_string());
+
         Ok(Self {
             database_url,
             redis_url,
             consumer_name,
             read_block_ms,
             clob_rest_url,
+            poly_api_key,
+            poly_api_secret,
+            poly_api_passphrase,
         })
     }
 }

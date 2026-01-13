@@ -1,9 +1,12 @@
 //! HTTP implementation of the CLOB REST client.
 
 use async_trait::async_trait;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use hmac::{Hmac, Mac};
 use reqwest::Client;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use std::time::Duration;
 
 use crate::client::{
@@ -13,6 +16,8 @@ use crate::client::{
 };
 use crate::error::ClobError;
 use crate::types::{BookLevel, BookSnapshot, OrderInfo, OrderStatus, Side};
+
+type HmacSha256 = Hmac<Sha256>;
 
 /// Default base URL for the Polymarket CLOB API.
 pub const DEFAULT_BASE_URL: &str = "https://clob.polymarket.com";
@@ -26,8 +31,10 @@ pub struct HttpClientConfig {
     pub timeout: Duration,
     /// API key for authentication (optional for public endpoints).
     pub api_key: Option<String>,
-    /// API secret for signing requests.
+    /// API secret for signing requests (base64 encoded).
     pub api_secret: Option<String>,
+    /// API passphrase for authentication.
+    pub api_passphrase: Option<String>,
 }
 
 impl Default for HttpClientConfig {
@@ -37,6 +44,7 @@ impl Default for HttpClientConfig {
             timeout: Duration::from_secs(30),
             api_key: None,
             api_secret: None,
+            api_passphrase: None,
         }
     }
 }
@@ -57,9 +65,10 @@ impl HttpClientConfig {
     }
 
     /// Set API credentials.
-    pub fn credentials(mut self, api_key: String, api_secret: String) -> Self {
+    pub fn credentials(mut self, api_key: String, api_secret: String, api_passphrase: String) -> Self {
         self.api_key = Some(api_key);
         self.api_secret = Some(api_secret);
+        self.api_passphrase = Some(api_passphrase);
         self
     }
 }
@@ -98,6 +107,68 @@ impl HttpClobClient {
             code: status,
             message: body.to_string(),
         }
+    }
+
+    /// Check if API credentials are configured.
+    pub fn has_credentials(&self) -> bool {
+        self.config.api_key.is_some()
+            && self.config.api_secret.is_some()
+            && self.config.api_passphrase.is_some()
+    }
+
+    /// Sign a request using HMAC-SHA256.
+    ///
+    /// The signature is computed as: HMAC-SHA256(secret, timestamp + method + path + body)
+    /// Returns (timestamp, signature) tuple.
+    fn sign_request(&self, method: &str, path: &str, body: &str) -> Result<(String, String), ClobError> {
+        let secret = self.config.api_secret.as_ref().ok_or_else(|| {
+            ClobError::Auth("API secret not configured".to_string())
+        })?;
+
+        // Decode base64 secret
+        let secret_bytes = BASE64.decode(secret).map_err(|e| {
+            ClobError::Auth(format!("Failed to decode API secret: {}", e))
+        })?;
+
+        // Get current timestamp in seconds
+        let timestamp = chrono::Utc::now().timestamp().to_string();
+
+        // Build the message to sign: timestamp + method + path + body
+        let message = format!("{}{}{}{}", timestamp, method, path, body);
+
+        // Create HMAC
+        let mut mac = HmacSha256::new_from_slice(&secret_bytes).map_err(|e| {
+            ClobError::Auth(format!("Failed to create HMAC: {}", e))
+        })?;
+        mac.update(message.as_bytes());
+
+        // Get signature and encode as base64
+        let signature = BASE64.encode(mac.finalize().into_bytes());
+
+        Ok((timestamp, signature))
+    }
+
+    /// Add authentication headers to a request builder.
+    fn add_auth_headers(
+        &self,
+        builder: reqwest::RequestBuilder,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> Result<reqwest::RequestBuilder, ClobError> {
+        if !self.has_credentials() {
+            return Ok(builder);
+        }
+
+        let api_key = self.config.api_key.as_ref().unwrap();
+        let passphrase = self.config.api_passphrase.as_ref().unwrap();
+        let (timestamp, signature) = self.sign_request(method, path, body)?;
+
+        Ok(builder
+            .header("POLY-API-KEY", api_key)
+            .header("POLY-SIGNATURE", signature)
+            .header("POLY-TIMESTAMP", timestamp)
+            .header("POLY-PASSPHRASE", passphrase))
     }
 }
 
@@ -427,7 +498,8 @@ impl ClobClient for HttpClobClient {
     }
 
     async fn post_order(&self, params: PostOrderParams) -> Result<PostOrderResponse, ClobError> {
-        let url = self.url("/order");
+        let path = "/order";
+        let url = self.url(path);
 
         let request_body = PostOrderRequest {
             order: params.order,
@@ -435,10 +507,21 @@ impl ClobClient for HttpClobClient {
             order_type: params.order_type,
         };
 
-        let response = self
-            .client
-            .post(&url)
-            .json(&request_body)
+        // Serialize body for signing
+        let body_json = serde_json::to_string(&request_body)
+            .map_err(|e| ClobError::Parse(format!("Failed to serialize request: {}", e)))?;
+
+        // Build request with auth headers
+        let request = self.add_auth_headers(
+            self.client.post(&url),
+            "POST",
+            path,
+            &body_json,
+        )?;
+
+        let response = request
+            .header("Content-Type", "application/json")
+            .body(body_json)
             .send()
             .await
             .map_err(|e| ClobError::Http(e.to_string()))?;
@@ -466,16 +549,28 @@ impl ClobClient for HttpClobClient {
         &self,
         params: CancelOrderParams,
     ) -> Result<CancelOrderResponse, ClobError> {
-        let url = self.url("/order");
+        let path = "/order";
+        let url = self.url(path);
 
         let request_body = CancelOrderRequest {
             order_id: params.order_id.clone(),
         };
 
-        let response = self
-            .client
-            .delete(&url)
-            .json(&request_body)
+        // Serialize body for signing
+        let body_json = serde_json::to_string(&request_body)
+            .map_err(|e| ClobError::Parse(format!("Failed to serialize request: {}", e)))?;
+
+        // Build request with auth headers
+        let request = self.add_auth_headers(
+            self.client.delete(&url),
+            "DELETE",
+            path,
+            &body_json,
+        )?;
+
+        let response = request
+            .header("Content-Type", "application/json")
+            .body(body_json)
             .send()
             .await
             .map_err(|e| ClobError::Http(e.to_string()))?;
@@ -608,12 +703,13 @@ mod tests {
     fn test_config_builder_pattern() {
         let config = HttpClientConfig::with_base_url("https://test.example.com")
             .timeout(Duration::from_secs(60))
-            .credentials("key".to_string(), "secret".to_string());
+            .credentials("key".to_string(), "secret".to_string(), "passphrase".to_string());
 
         assert_eq!(config.base_url, "https://test.example.com");
         assert_eq!(config.timeout, Duration::from_secs(60));
         assert_eq!(config.api_key, Some("key".to_string()));
         assert_eq!(config.api_secret, Some("secret".to_string()));
+        assert_eq!(config.api_passphrase, Some("passphrase".to_string()));
     }
 
     // ==================== HttpClobClient Tests ====================

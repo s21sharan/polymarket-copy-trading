@@ -259,11 +259,30 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(signer::SignerService::new((*db_pool).clone()))
     };
 
-    // Create CLOB HTTP client
-    let clob_client = Arc::new(
-        HttpClobClient::new()
-            .map_err(|e| anyhow::anyhow!("Failed to create CLOB client: {}", e))?,
-    );
+    // Create CLOB HTTP client with credentials if available
+    let clob_client = {
+        let mut clob_config = clob::HttpClientConfig::default();
+
+        if let (Some(api_key), Some(api_secret), Some(passphrase)) = (
+            &config.poly_api_key,
+            &config.poly_api_secret,
+            &config.poly_api_passphrase,
+        ) {
+            tracing::info!("Polymarket API credentials configured");
+            clob_config = clob_config.credentials(
+                api_key.clone(),
+                api_secret.clone(),
+                passphrase.clone(),
+            );
+        } else {
+            tracing::warn!("Polymarket API credentials not configured - orders will fail authentication");
+        }
+
+        Arc::new(
+            HttpClobClient::with_config(clob_config)
+                .map_err(|e| anyhow::anyhow!("Failed to create CLOB client: {}", e))?,
+        )
+    };
 
     // Setup graceful shutdown
     let (shutdown_tx, shutdown_rx1) = broadcast::channel(1);
