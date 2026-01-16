@@ -14,6 +14,9 @@ use rand::rngs::OsRng;
 use sha3::{Digest, Keccak256};
 use std::env;
 
+// Load .env file if present
+use dotenv::dotenv;
+
 // Import encryption from signer crate
 mod encryption_inline {
     use aes_gcm::{
@@ -44,6 +47,11 @@ mod encryption_inline {
 }
 
 fn main() {
+    // Load .env file if present (search from workspace root)
+    if let Err(e) = dotenv() {
+        eprintln!("Note: Could not load .env file: {}. Using environment variables only.", e);
+    }
+    
     println!("=== Session Key Generator for E2E Testing ===\n");
 
     // Get or generate encryption key
