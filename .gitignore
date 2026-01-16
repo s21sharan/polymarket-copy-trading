@@ -6,6 +6,11 @@ Cargo.lock
 **/*.rs.bk
 *.pdb
 
+# Frontend
+frontend/.next
+frontend/node_modules
+frontend/out
+
 # Environment
 .env
 .env.local

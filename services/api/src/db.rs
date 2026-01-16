@@ -180,6 +180,8 @@ pub async fn create_relationship(
     max_daily_loss_usdc: Decimal,
     max_slippage_bps: i32,
     min_liquidity_usdc: Decimal,
+    auth_strategy: &str,
+    session_key_required: bool,
 ) -> Result<Uuid> {
     // Check if relationship already exists
     let existing = sqlx::query(
@@ -232,9 +234,11 @@ pub async fn create_relationship(
             max_total_exposure_usdc,
             max_daily_loss_usdc,
             max_slippage_bps,
-            min_liquidity_usdc
+            min_liquidity_usdc,
+            auth_strategy,
+            session_key_required
         )
-        VALUES ($1, $2, $3, 'PAUSED', $4::numeric, $5::numeric, 'proportional', $6::numeric, $7::numeric, $8::numeric, $9, $10::numeric)
+        VALUES ($1, $2, $3, 'PAUSED', $4::numeric, $5::numeric, 'proportional', $6::numeric, $7::numeric, $8::numeric, $9, $10::numeric, $11, $12)
         RETURNING id
         "#,
     )
@@ -248,6 +252,8 @@ pub async fn create_relationship(
     .bind(max_daily_loss_usdc.to_string())
     .bind(max_slippage_bps)
     .bind(min_liquidity_usdc.to_string())
+    .bind(auth_strategy)
+    .bind(session_key_required)
     .fetch_one(pool)
     .await?;
 
@@ -274,6 +280,8 @@ pub async fn get_relationship(pool: &PgPool, relationship_id: Uuid) -> Result<Re
             min_liquidity_usdc::text as min_liquidity_usdc,
             session_key_id,
             session_key_required,
+            magic_session_id,
+            auth_strategy,
             created_at,
             updated_at
         FROM copy_relationships
@@ -313,6 +321,8 @@ pub async fn get_relationship(pool: &PgPool, relationship_id: Uuid) -> Result<Re
             .map_err(|e| ApiError::Internal(format!("Invalid min_liquidity_usdc: {}", e)))?,
         session_key_id: row.get("session_key_id"),
         session_key_required: row.get("session_key_required"),
+        magic_session_id: row.get("magic_session_id"),
+        auth_strategy: row.get("auth_strategy"),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     })
@@ -355,11 +365,42 @@ pub async fn link_session_key_to_relationship(
     let result = sqlx::query(
         r#"
         UPDATE copy_relationships
-        SET session_key_id = $1
+        SET session_key_id = $1,
+            auth_strategy = 'session_key',
+            session_key_required = true
         WHERE id = $2
         "#,
     )
     .bind(session_key_id)
+    .bind(relationship_id)
+    .execute(pool)
+    .await?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound(format!(
+            "Relationship {} not found",
+            relationship_id
+        )));
+    }
+
+    Ok(())
+}
+
+/// Link a Magic Safe session to a relationship.
+pub async fn link_magic_session_to_relationship(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    magic_session_id: Uuid,
+) -> Result<()> {
+    let result = sqlx::query(
+        r#"
+        UPDATE copy_relationships
+        SET magic_session_id = $1,
+            auth_strategy = 'magic_safe'
+        WHERE id = $2
+        "#,
+    )
+    .bind(magic_session_id)
     .bind(relationship_id)
     .execute(pool)
     .await?;
@@ -410,6 +451,63 @@ pub async fn create_session_key(
     .await?;
 
     Ok(row.get("id"))
+}
+
+/// Create a Magic Safe session.
+pub async fn create_magic_session(
+    pool: &PgPool,
+    follower_wallet_id: Uuid,
+    magic_eoa_address: String,
+    safe_proxy_address: String,
+    clob_api_key: String,
+    clob_api_secret: String,
+    clob_api_passphrase: String,
+) -> Result<Uuid> {
+    let row = sqlx::query(
+        r#"
+        INSERT INTO magic_sessions (
+            follower_wallet_id,
+            magic_eoa_address,
+            safe_proxy_address,
+            clob_api_key,
+            clob_api_secret,
+            clob_api_passphrase
+        )
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING id
+        "#,
+    )
+    .bind(follower_wallet_id)
+    .bind(magic_eoa_address.to_lowercase())
+    .bind(safe_proxy_address.to_lowercase())
+    .bind(clob_api_key)
+    .bind(clob_api_secret)
+    .bind(clob_api_passphrase)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(row.get("id"))
+}
+
+/// Check if a Magic Safe session is active (not revoked).
+pub async fn is_magic_session_active(pool: &PgPool, magic_session_id: Uuid) -> Result<bool> {
+    let row = sqlx::query(
+        r#"
+        SELECT revoked_at
+        FROM magic_sessions
+        WHERE id = $1
+        "#,
+    )
+    .bind(magic_session_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Magic session {} not found", magic_session_id))
+    })?;
+
+    let revoked_at: Option<chrono::DateTime<Utc>> = row.get("revoked_at");
+    Ok(revoked_at.is_none())
 }
 
 /// Get relationship status with recent plans and orders.
@@ -621,4 +719,3 @@ pub async fn is_session_key_valid(pool: &PgPool, session_key_id: Uuid) -> Result
 
     Ok(true)
 }
-

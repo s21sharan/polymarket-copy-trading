@@ -1,7 +1,7 @@
 //! API Service Entry Point
 //!
 //! Axum-based REST API for leader directory, copy relationship management,
-//! session key creation, and relationship activation/pause/status.
+//! session key creation, Magic Safe sessions, and relationship activation/pause/status.
 
 use axum::{
     http::Method,
@@ -60,6 +60,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/leaders", get(handlers::get_leaders))
         .route("/copy", post(handlers::create_relationship))
         .route("/session-keys", post(handlers::create_session_key))
+        .route("/magic-sessions", post(handlers::create_magic_session))
         .route("/copy/:id/activate", post(handlers::activate_relationship))
         .route("/copy/:id/pause", post(handlers::pause_relationship))
         .route("/copy/:id/status", get(handlers::get_relationship_status))

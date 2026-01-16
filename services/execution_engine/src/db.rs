@@ -59,11 +59,15 @@ pub async fn get_session_key_validity(
         SELECT 
             cr.session_key_id,
             cr.session_key_required,
+            cr.auth_strategy,
+            cr.magic_session_id,
             sk.id as key_exists,
             sk.valid_until,
-            sk.revoked_at
+            sk.revoked_at,
+            ms.revoked_at as magic_revoked_at
         FROM copy_relationships cr
         LEFT JOIN session_keys sk ON sk.id = cr.session_key_id
+        LEFT JOIN magic_sessions ms ON ms.id = cr.magic_session_id
         WHERE cr.id = $1
         "#,
     )
@@ -75,10 +79,20 @@ pub async fn get_session_key_validity(
         format!("Relationship {} not found", relationship_id)
     ))?;
 
+    let auth_strategy: String = row.get("auth_strategy");
     let session_key_required: bool = row.get("session_key_required");
-    
-    // If session key is not required, return true
-    if !session_key_required {
+
+    if auth_strategy == "magic_safe" {
+        let magic_session_id: Option<Uuid> = row.get("magic_session_id");
+        if magic_session_id.is_none() {
+            return Ok(false);
+        }
+        let magic_revoked_at: Option<chrono::DateTime<Utc>> = row.get("magic_revoked_at");
+        if let Some(revoked) = magic_revoked_at {
+            if revoked <= Utc::now() {
+                return Ok(false);
+            }
+        }
         return Ok(true);
     }
 
@@ -299,4 +313,3 @@ mod tests {
         assert!(result.is_err());
     }
 }
-

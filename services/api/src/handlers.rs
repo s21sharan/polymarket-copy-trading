@@ -14,9 +14,9 @@ use crate::db;
 use crate::error::{ApiError, Result};
 use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
-    ActivateRelationshipRequest, CreateRelationshipRequest, CreateRelationshipResponse,
-    CreateSessionKeyRequest, CreateSessionKeyResponse, LeaderResponse,
-    RelationshipStatusResponse, SessionKeyPolicyResponse,
+    ActivateRelationshipRequest, CreateMagicSessionRequest, CreateMagicSessionResponse,
+    CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
+    CreateSessionKeyResponse, LeaderResponse, RelationshipStatusResponse, SessionKeyPolicyResponse,
 };
 use signing::{compute_policy_hash, SessionKeyPolicy};
 
@@ -67,6 +67,17 @@ pub async fn create_relationship(
     let wallet_id = db::get_wallet_or_create(&pool, user_id, &req.follower_wallet, "smart_wallet")
         .await?;
 
+    let auth_strategy = req
+        .auth_strategy
+        .clone()
+        .unwrap_or_else(|| "magic_safe".to_string());
+    if auth_strategy != "magic_safe" && auth_strategy != "session_key" {
+        return Err(ApiError::Validation(
+            "auth_strategy must be 'magic_safe' or 'session_key'".to_string(),
+        ));
+    }
+    let session_key_required = auth_strategy != "magic_safe";
+
     // Create relationship
     let relationship_id = db::create_relationship(
         &pool,
@@ -80,6 +91,8 @@ pub async fn create_relationship(
         req.max_daily_loss_usdc,
         req.max_slippage_bps.unwrap_or(75),
         req.min_liquidity_usdc.unwrap_or_else(|| Decimal::from(500)),
+        &auth_strategy,
+        session_key_required,
     )
     .await?;
 
@@ -214,6 +227,39 @@ pub async fn create_session_key(
     }))
 }
 
+/// Create a Magic Safe session for Magic Link based authentication.
+pub async fn create_magic_session(
+    State(pool): State<PgPool>,
+    Json(req): Json<CreateMagicSessionRequest>,
+) -> Result<Json<CreateMagicSessionResponse>> {
+    // Validate address format
+    contracts::normalize_address(&req.follower_wallet_address)
+        .map_err(|e| ApiError::Validation(format!("Invalid wallet address: {}", e)))?;
+    contracts::normalize_address(&req.magic_eoa_address)
+        .map_err(|e| ApiError::Validation(format!("Invalid Magic EOA address: {}", e)))?;
+    contracts::normalize_address(&req.safe_proxy_address)
+        .map_err(|e| ApiError::Validation(format!("Invalid Safe proxy address: {}", e)))?;
+
+    let follower_wallet_id = db::get_wallet_by_address(&pool, &req.follower_wallet_address).await?;
+
+    let magic_session_id = db::create_magic_session(
+        &pool,
+        follower_wallet_id,
+        req.magic_eoa_address,
+        req.safe_proxy_address,
+        req.clob_api_key,
+        req.clob_api_secret,
+        req.clob_api_passphrase,
+    )
+    .await?;
+
+    if let Some(relationship_id) = req.relationship_id {
+        db::link_magic_session_to_relationship(&pool, relationship_id, magic_session_id).await?;
+    }
+
+    Ok(Json(CreateMagicSessionResponse { magic_session_id }))
+}
+
 /// Activate a relationship.
 ///
 /// Performs on-chain verification of session key authorization unless
@@ -244,7 +290,20 @@ pub async fn activate_relationship(
     }
 
     // Verify session key is set and valid
-    if relationship.session_key_required {
+    if relationship.auth_strategy == "magic_safe" {
+        if let Some(magic_session_id) = relationship.magic_session_id {
+            let is_active = db::is_magic_session_active(&pool, magic_session_id).await?;
+            if !is_active {
+                return Err(ApiError::Validation(
+                    "Magic Safe session is revoked".to_string(),
+                ));
+            }
+        } else {
+            return Err(ApiError::Validation(
+                "Magic Safe session is required but not set".to_string(),
+            ));
+        }
+    } else if relationship.session_key_required {
         if let Some(session_key_id) = relationship.session_key_id {
             // Check database validity (expiry, revocation)
             let is_valid = db::is_session_key_valid(&pool, session_key_id).await?;
@@ -329,4 +388,3 @@ pub async fn health_check() -> Json<serde_json::Value> {
         "service": "api"
     }))
 }
-

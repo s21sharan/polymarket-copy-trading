@@ -31,6 +31,9 @@ pub struct CreateRelationshipRequest {
 
     /// Optional user email for user creation.
     pub user_email: Option<String>,
+
+    /// Optional auth strategy ("magic_safe" or "session_key").
+    pub auth_strategy: Option<String>,
 }
 
 /// Response after creating a relationship.
@@ -51,6 +54,33 @@ pub struct CreateSessionKeyRequest {
 
     /// Optional expiry days (default: 7).
     pub expiry_days: Option<u32>,
+}
+
+/// Request to create a Magic Safe session.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateMagicSessionRequest {
+    /// Follower wallet address (0x...).
+    pub follower_wallet_address: String,
+
+    /// Magic EOA address (0x...).
+    pub magic_eoa_address: String,
+
+    /// Safe proxy address (0x...).
+    pub safe_proxy_address: String,
+
+    /// User API credentials for CLOB access.
+    pub clob_api_key: String,
+    pub clob_api_secret: String,
+    pub clob_api_passphrase: String,
+
+    /// Optional relationship ID to link the session to.
+    pub relationship_id: Option<Uuid>,
+}
+
+/// Response after creating a Magic Safe session.
+#[derive(Debug, Clone, Serialize)]
+pub struct CreateMagicSessionResponse {
+    pub magic_session_id: Uuid,
 }
 
 /// Response after creating a session key.
@@ -119,6 +149,8 @@ pub struct RelationshipDetail {
     pub min_liquidity_usdc: Decimal,
     pub session_key_id: Option<Uuid>,
     pub session_key_required: bool,
+    pub magic_session_id: Option<Uuid>,
+    pub auth_strategy: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -145,4 +177,3 @@ pub struct OrderSummary {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
-
