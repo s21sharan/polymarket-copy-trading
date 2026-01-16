@@ -115,10 +115,11 @@ impl TestContext {
         // Note: Policy values must match what will be retrieved from the database
         // Postgres numeric(38, 8) stores values with 8 decimal places, so we use
         // string parsing to ensure consistent precision
+        // Using $20 allocation with matching risk limits
         let session_key_id = Uuid::new_v4();
-        let max_per_market = Decimal::from_str("1000.00000000").unwrap();
-        let max_total_exposure = Decimal::from_str("5000.00000000").unwrap();
-        let max_daily_loss = Decimal::from_str("500.00000000").unwrap();
+        let max_per_market = Decimal::from_str("20.00000000").unwrap();
+        let max_total_exposure = Decimal::from_str("20.00000000").unwrap();
+        let max_daily_loss = Decimal::from_str("10.00000000").unwrap();
 
         let policy = SessionKeyPolicy {
             max_per_market_usdc: max_per_market,
@@ -200,8 +201,8 @@ impl TestContext {
         .bind(leader_id)
         .bind(follower_wallet_id)
         .bind(session_key_id)
-        .bind(dec!(1000)) // allocation
-        .bind(dec!(10000)) // leader_reference_usdc
+        .bind(dec!(20)) // allocation (~$20 USDC)
+        .bind(dec!(1000)) // leader_reference_usdc (2% scale)
         .bind(max_per_market) // max_per_market - same as policy
         .bind(max_total_exposure) // max_total_exposure - same as policy
         .bind(max_daily_loss)  // max_daily_loss - same as policy
@@ -295,7 +296,7 @@ impl TestContext {
                 market_id: "test_market_123".to_string(),
                 token_id: "test_token_456".to_string(),
                 side: Side::Buy,
-                size: dec!(100),
+                size: dec!(10), // ~$6.50 at 0.65 price, within $20 limit
                 order_type: OrderType::Fak,
                 limit_price: dec!(0.65),
                 max_slippage_bps: 50,
@@ -487,9 +488,9 @@ async fn test_e2e_order_expired_session_key() {
     let expired_key_id = Uuid::new_v4();
     let now = Utc::now();
     let policy = SessionKeyPolicy {
-        max_per_market_usdc: dec!(1000),
-        max_total_exposure_usdc: dec!(5000),
-        max_daily_loss_usdc: dec!(500),
+        max_per_market_usdc: dec!(20),
+        max_total_exposure_usdc: dec!(20),
+        max_daily_loss_usdc: dec!(10),
         allowed_operations: vec!["trade".to_string()],
         expiry_days: 7,
     };
@@ -548,11 +549,11 @@ async fn test_e2e_order_expired_session_key() {
     .bind(expired_test_leader_id) // Use the new leader
     .bind(ctx.follower_wallet_id)
     .bind(expired_key_id)
-    .bind(dec!(1000))
-    .bind(dec!(10000))
-    .bind(dec!(1000))
-    .bind(dec!(5000))
-    .bind(dec!(500))
+    .bind(dec!(20))    // allocation
+    .bind(dec!(1000))  // leader_reference_usdc
+    .bind(dec!(20))    // max_per_market
+    .bind(dec!(20))    // max_total_exposure
+    .bind(dec!(10))    // max_daily_loss
     .execute(ctx.db.as_ref())
     .await
     .expect("Failed to create relationship with expired key");

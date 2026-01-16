@@ -16,8 +16,7 @@ This document outlines the plan for testing the complete Polymarket copy trading
 | Role | Description | Allocation | Use Case |
 |------|-------------|------------|----------|
 | **Leader** | Wallet we monitor for trades | N/A | Active Polymarket trader with positions |
-| **Follower A** | Small allocation | ~$10 USDC | Test minimum trade sizes, rounding |
-| **Follower B** | Standard allocation | ~$30 USDC | Test normal copy trading flow |
+| **Follower** | Test follower | ~$20 USDC | Test copy trading flow |
 
 ### 3. Database Setup
 
@@ -115,19 +114,12 @@ redis-cli XREAD STREAMS portfolio.rebalance_plan.v1 0
 
 #### 3.2 Scaling Accuracy
 
-**Follower A ($10 allocation, assume leader reference $1000):**
+**Follower ($20 allocation, assume leader reference $1000):**
 | Leader Position | Scale | Expected Follower |
 |-----------------|-------|-------------------|
-| 100 YES tokens  | 1%    | 1 YES token       |
-| 500 YES tokens  | 1%    | 5 YES tokens      |
-| 50 NO tokens    | 1%    | 0.5 NO tokens     |
-
-**Follower B ($30 allocation, assume leader reference $1000):**
-| Leader Position | Scale | Expected Follower |
-|-----------------|-------|-------------------|
-| 100 YES tokens  | 3%    | 3 YES tokens      |
-| 500 YES tokens  | 3%    | 15 YES tokens     |
-| 50 NO tokens    | 3%    | 1.5 NO tokens     |
+| 100 YES tokens  | 2%    | 2 YES tokens      |
+| 500 YES tokens  | 2%    | 10 YES tokens     |
+| 50 NO tokens    | 2%    | 1 NO token        |
 
 ---
 
@@ -248,23 +240,23 @@ VALUES (
 );
 ```
 
-### Create Follower A ($10 allocation)
+### Create Follower ($20 allocation)
 ```sql
 -- 1. Create user
-INSERT INTO users (id, email) VALUES (gen_random_uuid(), 'follower_a@test.com');
+INSERT INTO users (id, email) VALUES (gen_random_uuid(), 'follower@test.com');
 
 -- 2. Create wallet
 INSERT INTO wallets (id, user_id, wallet_address, wallet_type)
-VALUES (gen_random_uuid(), '<user_id_a>', '0x<follower_a_wallet>', 'EOA');
+VALUES (gen_random_uuid(), '<user_id>', '0x<follower_wallet>', 'EOA');
 
 -- 3. Create session key
 INSERT INTO session_keys (
   id, wallet_id, public_key, expires_at,
   max_per_market_usdc, max_total_exposure_usdc, max_daily_loss_usdc
 ) VALUES (
-  gen_random_uuid(), '<wallet_id_a>', '0x<session_key_a_pubkey>',
+  gen_random_uuid(), '<wallet_id>', '0x<session_key_pubkey>',
   NOW() + INTERVAL '30 days',
-  10.00, 10.00, 5.00
+  20.00, 20.00, 10.00
 );
 
 -- 4. Create copy relationship
@@ -272,37 +264,8 @@ INSERT INTO copy_relationships (
   id, follower_user_id, follower_wallet_id, leader_id,
   allocation_usdc, leader_reference_usdc, status
 ) VALUES (
-  gen_random_uuid(), '<user_id_a>', '<wallet_id_a>', '<leader_id>',
-  10.00, 1000.00, 'ACTIVE'  -- 1% scale
-);
-```
-
-### Create Follower B ($30 allocation)
-```sql
--- 1. Create user
-INSERT INTO users (id, email) VALUES (gen_random_uuid(), 'follower_b@test.com');
-
--- 2. Create wallet
-INSERT INTO wallets (id, user_id, wallet_address, wallet_type)
-VALUES (gen_random_uuid(), '<user_id_b>', '0x<follower_b_wallet>', 'EOA');
-
--- 3. Create session key
-INSERT INTO session_keys (
-  id, wallet_id, public_key, expires_at,
-  max_per_market_usdc, max_total_exposure_usdc, max_daily_loss_usdc
-) VALUES (
-  gen_random_uuid(), '<wallet_id_b>', '0x<session_key_b_pubkey>',
-  NOW() + INTERVAL '30 days',
-  30.00, 30.00, 15.00
-);
-
--- 4. Create copy relationship
-INSERT INTO copy_relationships (
-  id, follower_user_id, follower_wallet_id, leader_id,
-  allocation_usdc, leader_reference_usdc, status
-) VALUES (
-  gen_random_uuid(), '<user_id_b>', '<wallet_id_b>', '<leader_id>',
-  30.00, 1000.00, 'ACTIVE'  -- 3% scale
+  gen_random_uuid(), '<user_id>', '<wallet_id>', '<leader_id>',
+  20.00, 1000.00, 'ACTIVE'  -- 2% scale
 );
 ```
 
@@ -398,10 +361,9 @@ curl -X DELETE "https://clob.polymarket.com/orders/<order_id>" \
 - [ ] Redis running
 - [ ] Database accessible
 - [ ] Leader wallet identified and added to DB
-- [ ] Follower A wallet funded (~$10 USDC)
-- [ ] Follower B wallet funded (~$30 USDC)
-- [ ] Session keys configured for both followers
-- [ ] Copy relationships created in DB
+- [ ] Follower wallet funded (~$20 USDC)
+- [ ] Session key configured for follower
+- [ ] Copy relationship created in DB
 
 ### During Test
 - [ ] Monitor service logs for errors
