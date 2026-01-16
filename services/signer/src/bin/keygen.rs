@@ -64,34 +64,20 @@ fn main() {
         }
     };
 
-    // Generate keys for Follower A
-    println!("### Follower A Session Key ###");
-    let (addr_a, encrypted_a) = generate_keypair("follower_a", &encryption_key);
-    println!();
-
-    // Generate keys for Follower B
-    println!("### Follower B Session Key ###");
-    let (addr_b, encrypted_b) = generate_keypair("follower_b", &encryption_key);
+    // Generate key for Follower
+    println!("### Follower Session Key ###");
+    let (addr, encrypted) = generate_keypair("follower", &encryption_key);
     println!();
 
     // Print SQL for copy/paste
     println!("=== SQL Insert Statements ===\n");
-    println!("-- Session Key for Follower A");
+    println!("-- Session Key for Follower");
     println!(
         r#"UPDATE session_keys SET
   public_key = '{}',
   private_key_encrypted = '{}'
-WHERE id = 'd1111111-1111-1111-1111-111111111111';"#,
-        addr_a, encrypted_a
-    );
-    println!();
-    println!("-- Session Key for Follower B");
-    println!(
-        r#"UPDATE session_keys SET
-  public_key = '{}',
-  private_key_encrypted = '{}'
-WHERE id = 'd2222222-2222-2222-2222-222222222222';"#,
-        addr_b, encrypted_b
+WHERE id = '<session_key_id>';"#,
+        addr, encrypted
     );
     println!();
 
