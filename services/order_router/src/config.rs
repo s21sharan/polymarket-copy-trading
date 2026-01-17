@@ -10,6 +10,9 @@ pub const DEFAULT_READ_BLOCK_MS: u64 = 5000;
 /// Default CLOB REST API URL.
 pub const DEFAULT_CLOB_REST_URL: &str = "https://clob.polymarket.com";
 
+/// Default Magic signer service URL.
+pub const DEFAULT_MAGIC_SIGNER_SERVICE_URL: &str = "http://localhost:3001";
+
 /// Configuration for the Order Router service.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -36,6 +39,9 @@ pub struct Config {
 
     /// Polymarket API passphrase.
     pub poly_api_passphrase: Option<String>,
+
+    /// Magic signer service URL for signing EIP-712 orders.
+    pub magic_signer_service_url: String,
 }
 
 impl Config {
@@ -52,6 +58,7 @@ impl Config {
     /// - `POLY_API_KEY`: Polymarket API key
     /// - `POLY_SECRET`: Polymarket API secret
     /// - `POLY_PASSPHRASE`: Polymarket API passphrase
+    /// - `MAGIC_SIGNER_SERVICE_URL`: Magic signer service URL (default: http://localhost:3001)
     pub fn from_env() -> Result<Self> {
         let database_url = env::var("DATABASE_URL")
             .map_err(|_| OrderRouterError::Config("DATABASE_URL is required".to_string()))?;
@@ -75,6 +82,10 @@ impl Config {
         let poly_api_secret = env::var("POLY_SECRET").ok().map(|s| s.trim().to_string());
         let poly_api_passphrase = env::var("POLY_PASSPHRASE").ok().map(|s| s.trim().to_string());
 
+        // Magic signer service URL (optional, defaults to localhost)
+        let magic_signer_service_url = env::var("MAGIC_SIGNER_SERVICE_URL")
+            .unwrap_or_else(|_| DEFAULT_MAGIC_SIGNER_SERVICE_URL.to_string());
+
         Ok(Self {
             database_url,
             redis_url,
@@ -84,6 +95,7 @@ impl Config {
             poly_api_key,
             poly_api_secret,
             poly_api_passphrase,
+            magic_signer_service_url,
         })
     }
 }

@@ -36,6 +36,14 @@ pub enum OrderRouterError {
     /// Invalid order.
     #[error("Invalid order: {0}")]
     InvalidOrder(String),
+
+    /// Signing service error.
+    #[error("Signing service error: {0}")]
+    SigningService(String),
+
+    /// HTTP client error.
+    #[error("HTTP error: {0}")]
+    Http(String),
 }
 
 /// Result type alias for Order Router operations.

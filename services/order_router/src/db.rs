@@ -128,14 +128,34 @@ pub async fn get_order_by_client_id(
     }
 }
 
-/// Get session key ID from relationship.
-pub async fn get_relationship_session_key(
+/// Get Magic session ID from relationship.
+pub async fn get_relationship_magic_session(
     pool: &PgPool,
     relationship_id: Uuid,
-) -> Result<Option<Uuid>> {
+) -> Result<Uuid> {
+    // #region agent log
+    let log_data = serde_json::json!({
+        "sessionId": "debug-session",
+        "runId": "run1",
+        "hypothesisId": "A",
+        "location": "order_router/src/db.rs:get_relationship_magic_session",
+        "message": "Getting Magic session ID from relationship",
+        "data": {"relationship_id": relationship_id.to_string()},
+        "timestamp": chrono::Utc::now().timestamp_millis()
+    });
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/Users/hmac/Workspace/polymarket-copy-trading/.cursor/debug.log")
+        .and_then(|mut f| {
+            use std::io::Write;
+            writeln!(f, "{}", serde_json::to_string(&log_data).unwrap_or_default())
+        });
+    // #endregion
+
     let row = sqlx::query(
         r#"
-        SELECT session_key_id
+        SELECT magic_session_id
         FROM copy_relationships
         WHERE id = $1
         "#,
@@ -144,7 +164,126 @@ pub async fn get_relationship_session_key(
     .fetch_optional(pool)
     .await?;
 
-    Ok(row.and_then(|r| r.get("session_key_id")))
+    let row = row.ok_or_else(|| OrderRouterError::MissingField(
+        format!("Relationship {} not found", relationship_id)
+    ))?;
+
+    let magic_session_id: Option<Uuid> = row.get("magic_session_id");
+    
+    // #region agent log
+    let log_data = serde_json::json!({
+        "sessionId": "debug-session",
+        "runId": "run1",
+        "hypothesisId": "A",
+        "location": "order_router/src/db.rs:get_relationship_magic_session",
+        "message": "Retrieved Magic session ID",
+        "data": {
+            "relationship_id": relationship_id.to_string(),
+            "has_magic_session": magic_session_id.is_some(),
+            "magic_session_id": magic_session_id.map(|id| id.to_string())
+        },
+        "timestamp": chrono::Utc::now().timestamp_millis()
+    });
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/Users/hmac/Workspace/polymarket-copy-trading/.cursor/debug.log")
+        .and_then(|mut f| {
+            use std::io::Write;
+            writeln!(f, "{}", serde_json::to_string(&log_data).unwrap_or_default())
+        });
+    // #endregion
+
+    magic_session_id.ok_or_else(|| OrderRouterError::MissingField(
+        format!("No Magic session for relationship {}", relationship_id)
+    ))
+}
+
+/// Get Magic session credentials for a relationship.
+pub struct MagicSessionCredentials {
+    pub api_key: String,
+    pub api_secret: String,
+    pub api_passphrase: String,
+    pub magic_eoa_address: String,
+    pub safe_proxy_address: String,
+}
+
+/// Get Magic session credentials from relationship.
+pub async fn get_magic_session_credentials(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<MagicSessionCredentials> {
+    // #region agent log
+    let log_data = serde_json::json!({
+        "sessionId": "debug-session",
+        "runId": "run1",
+        "hypothesisId": "B",
+        "location": "order_router/src/db.rs:get_magic_session_credentials",
+        "message": "Getting Magic session credentials",
+        "data": {"relationship_id": relationship_id.to_string()},
+        "timestamp": chrono::Utc::now().timestamp_millis()
+    });
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/Users/hmac/Workspace/polymarket-copy-trading/.cursor/debug.log")
+        .and_then(|mut f| {
+            use std::io::Write;
+            writeln!(f, "{}", serde_json::to_string(&log_data).unwrap_or_default())
+        });
+    // #endregion
+
+    let row = sqlx::query(
+        r#"
+        SELECT ms.clob_api_key, ms.clob_api_secret, ms.clob_api_passphrase,
+               ms.magic_eoa_address, ms.safe_proxy_address
+        FROM copy_relationships cr
+        JOIN magic_sessions ms ON ms.id = cr.magic_session_id
+        WHERE cr.id = $1 AND ms.revoked_at IS NULL
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| OrderRouterError::MissingField(
+        format!("Magic session credentials not found for relationship {}", relationship_id)
+    ))?;
+
+    let credentials = MagicSessionCredentials {
+        api_key: row.get("clob_api_key"),
+        api_secret: row.get("clob_api_secret"),
+        api_passphrase: row.get("clob_api_passphrase"),
+        magic_eoa_address: row.get("magic_eoa_address"),
+        safe_proxy_address: row.get("safe_proxy_address"),
+    };
+
+    // #region agent log
+    let log_data = serde_json::json!({
+        "sessionId": "debug-session",
+        "runId": "run1",
+        "hypothesisId": "B",
+        "location": "order_router/src/db.rs:get_magic_session_credentials",
+        "message": "Retrieved Magic session credentials",
+        "data": {
+            "relationship_id": relationship_id.to_string(),
+            "has_api_key": !credentials.api_key.is_empty(),
+            "has_api_secret": !credentials.api_secret.is_empty(),
+            "magic_eoa": credentials.magic_eoa_address.clone()
+        },
+        "timestamp": chrono::Utc::now().timestamp_millis()
+    });
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/Users/hmac/Workspace/polymarket-copy-trading/.cursor/debug.log")
+        .and_then(|mut f| {
+            use std::io::Write;
+            writeln!(f, "{}", serde_json::to_string(&log_data).unwrap_or_default())
+        });
+    // #endregion
+
+    Ok(credentials)
 }
 
 /// Get follower wallet address for a relationship.
