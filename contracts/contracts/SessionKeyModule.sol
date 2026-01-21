@@ -4,7 +4,6 @@ pragma solidity ^0.8.20;
 // Import Safe contracts
 // For @safe-global/safe-contracts v1.x:
 import "@safe-global/safe-contracts/contracts/base/ModuleManager.sol";
-import "@safe-global/safe-contracts/contracts/base/Module.sol";
 
 /**
  * @title SessionKeyModule
@@ -15,12 +14,12 @@ import "@safe-global/safe-contracts/contracts/base/Module.sol";
  * 
  * The module must be enabled on the Safe wallet before use.
  */
-contract SessionKeyModule is Module {
+contract SessionKeyModule {
     // Mapping: Safe address => session key address => SessionKeyInfo
     mapping(address => mapping(address => SessionKeyInfo)) public sessionKeys;
     
     // Mapping: Safe address => session key address => bool (for quick lookup)
-    mapping(address => mapping(address => bool)) public isAuthorized;
+    mapping(address => mapping(address => bool)) private _authorized;
     
     struct SessionKeyInfo {
         bytes32 policyHash;      // Hash of the session key policy
@@ -72,7 +71,7 @@ contract SessionKeyModule is Module {
             revoked: false
         });
         
-        isAuthorized[safe][sessionKey] = true;
+        _authorized[safe][sessionKey] = true;
         
         emit SessionKeyAuthorized(safe, sessionKey, policyHash, expiry);
     }
@@ -90,12 +89,12 @@ contract SessionKeyModule is Module {
         );
         
         require(
-            isAuthorized[safe][sessionKey],
+            _authorized[safe][sessionKey],
             "SessionKeyModule: Session key not authorized"
         );
         
         sessionKeys[safe][sessionKey].revoked = true;
-        isAuthorized[safe][sessionKey] = false;
+        _authorized[safe][sessionKey] = false;
         
         emit SessionKeyRevoked(safe, sessionKey);
     }
@@ -107,7 +106,7 @@ contract SessionKeyModule is Module {
      * @return True if the session key is authorized, not expired, and not revoked
      */
     function isAuthorized(address safe, address sessionKey) external view returns (bool) {
-        if (!isAuthorized[safe][sessionKey]) {
+        if (!_authorized[safe][sessionKey]) {
             return false;
         }
         
@@ -133,7 +132,7 @@ contract SessionKeyModule is Module {
      * @return The policy hash, or 0 if not authorized
      */
     function getSessionKeyPolicy(address safe, address sessionKey) external view returns (bytes32) {
-        if (!isAuthorized[safe][sessionKey]) {
+        if (!_authorized[safe][sessionKey]) {
             return bytes32(0);
         }
         return sessionKeys[safe][sessionKey].policyHash;
@@ -146,7 +145,7 @@ contract SessionKeyModule is Module {
      * @return The expiry timestamp, or 0 if not authorized
      */
     function getSessionKeyExpiry(address safe, address sessionKey) external view returns (uint256) {
-        if (!isAuthorized[safe][sessionKey]) {
+        if (!_authorized[safe][sessionKey]) {
             return 0;
         }
         return sessionKeys[safe][sessionKey].expiry;
