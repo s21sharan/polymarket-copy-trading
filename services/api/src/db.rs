@@ -663,11 +663,13 @@ pub async fn get_follower_wallet_address_for_relationship(
     pool: &PgPool,
     relationship_id: Uuid,
 ) -> Result<String> {
+    // For Magic Safe, return Safe proxy address; otherwise return wallet address
     let row = sqlx::query(
         r#"
-        SELECT w.wallet_address
+        SELECT cr.auth_strategy, ms.safe_proxy_address, w.wallet_address
         FROM copy_relationships cr
-        JOIN wallets w ON w.id = cr.follower_wallet_id
+        LEFT JOIN magic_sessions ms ON ms.id = cr.magic_session_id
+        LEFT JOIN wallets w ON w.id = cr.follower_wallet_id
         WHERE cr.id = $1
         "#,
     )
@@ -679,7 +681,19 @@ pub async fn get_follower_wallet_address_for_relationship(
         ApiError::NotFound(format!("Relationship {} not found", relationship_id))
     })?;
 
-    Ok(row.get("wallet_address"))
+    let auth_strategy: Option<String> = row.get("auth_strategy");
+    
+    // For Magic Safe, use Safe proxy address
+    if auth_strategy.as_deref() == Some("magic_safe") {
+        let safe_address: Option<String> = row.get("safe_proxy_address");
+        if let Some(addr) = safe_address {
+            return Ok(addr);
+        }
+    }
+
+    // Otherwise, use wallet address
+    let wallet_addr: String = row.get("wallet_address");
+    Ok(wallet_addr)
 }
 
 /// Check if a session key is valid (not expired, not revoked).

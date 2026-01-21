@@ -11,6 +11,11 @@ export type TradingSessionState = {
   clobClient?: ClobClient;
   initialize: () => Promise<void>;
   reset: () => void;
+  magicSessionId?: string;
+  sessionKeyId?: string;
+  sessionKeyAddress?: string;
+  sessionKeyPolicyHash?: string;
+  sessionKeyExpiry?: bigint;
 };
 
 export const TradingContext = createContext<TradingSessionState | undefined>(undefined);

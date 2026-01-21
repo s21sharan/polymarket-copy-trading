@@ -290,7 +290,9 @@ pub async fn activate_relationship(
     }
 
     // Verify session key is set and valid
+    // For Magic Safe, we require both Magic session AND session key
     if relationship.auth_strategy == "magic_safe" {
+        // Check Magic session is active
         if let Some(magic_session_id) = relationship.magic_session_id {
             let is_active = db::is_magic_session_active(&pool, magic_session_id).await?;
             if !is_active {
@@ -301,6 +303,44 @@ pub async fn activate_relationship(
         } else {
             return Err(ApiError::Validation(
                 "Magic Safe session is required but not set".to_string(),
+            ));
+        }
+        
+        // Check session key is set and valid (required for Magic Safe)
+        if let Some(session_key_id) = relationship.session_key_id {
+            let is_valid = db::is_session_key_valid(&pool, session_key_id).await?;
+            if !is_valid {
+                return Err(ApiError::Validation(
+                    "Session key is expired or revoked".to_string(),
+                ));
+            }
+            
+            // Perform on-chain verification unless skipped
+            if !req.skip_verification {
+                let (session_key_address, policy_hash) =
+                    db::get_session_key_details(&pool, session_key_id).await?;
+
+                // Get follower wallet address (Safe proxy address for Magic Safe)
+                let follower_wallet_address =
+                    db::get_follower_wallet_address_for_relationship(&pool, relationship_id)
+                        .await?;
+
+                // Create on-chain verifier
+                let verifier = OnChainVerifier::from_env()
+                    .map_err(|e| ApiError::Config(format!("Failed to create verifier: {}", e)))?;
+
+                // Verify session key authorization on-chain
+                verifier
+                    .verify_session_key_authorization(
+                        &follower_wallet_address,
+                        &session_key_address,
+                        &policy_hash,
+                    )
+                    .await?;
+            }
+        } else {
+            return Err(ApiError::Validation(
+                "Session key is required for Magic Safe but not set".to_string(),
             ));
         }
     } else if relationship.session_key_required {

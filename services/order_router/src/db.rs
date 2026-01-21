@@ -286,16 +286,46 @@ pub async fn get_magic_session_credentials(
     Ok(credentials)
 }
 
+/// Get session key ID for a relationship (for Magic Safe users).
+pub async fn get_relationship_session_key(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<Uuid> {
+    let row = sqlx::query(
+        r#"
+        SELECT session_key_id
+        FROM copy_relationships
+        WHERE id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| OrderRouterError::MissingField(
+        format!("Relationship {} not found", relationship_id)
+    ))?;
+
+    let session_key_id: Option<Uuid> = row.get("session_key_id");
+    
+    session_key_id.ok_or_else(|| OrderRouterError::MissingField(
+        format!("Session key not found for relationship {}", relationship_id)
+    ))
+}
+
 /// Get follower wallet address for a relationship.
+/// For Magic Safe users, returns the Safe proxy address.
 pub async fn get_follower_wallet_address(
     pool: &PgPool,
     relationship_id: Uuid,
 ) -> Result<String> {
+    // First check if this is a Magic Safe relationship
     let row = sqlx::query(
         r#"
-        SELECT w.wallet_address
+        SELECT cr.auth_strategy, ms.safe_proxy_address, w.wallet_address
         FROM copy_relationships cr
-        JOIN wallets w ON w.id = cr.follower_wallet_id
+        LEFT JOIN magic_sessions ms ON ms.id = cr.magic_session_id
+        LEFT JOIN wallets w ON w.id = cr.follower_wallet_id
         WHERE cr.id = $1
         "#,
     )
@@ -303,12 +333,22 @@ pub async fn get_follower_wallet_address(
     .fetch_optional(pool)
     .await?;
 
-    let wallet_addr: String = row
-        .ok_or_else(|| OrderRouterError::MissingField(
-            format!("Relationship {} not found", relationship_id)
-        ))?
-        .get("wallet_address");
+    let row = row.ok_or_else(|| OrderRouterError::MissingField(
+        format!("Relationship {} not found", relationship_id)
+    ))?;
 
+    let auth_strategy: Option<String> = row.get("auth_strategy");
+    
+    // For Magic Safe, use Safe proxy address
+    if auth_strategy.as_deref() == Some("magic_safe") {
+        let safe_address: Option<String> = row.get("safe_proxy_address");
+        if let Some(addr) = safe_address {
+            return Ok(addr);
+        }
+    }
+
+    // Otherwise, use wallet address
+    let wallet_addr: String = row.get("wallet_address");
     Ok(wallet_addr)
 }
 

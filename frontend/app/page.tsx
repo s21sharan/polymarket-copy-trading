@@ -1,8 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import TopNav from "../components/TopNav";
+import RelationshipSetup from "../components/RelationshipSetup";
+import SessionKeyManager from "../components/SessionKeyManager";
 import { useWallet } from "../providers/WalletContext";
 import { useTrading } from "../providers/TradingContext";
+import { createSessionKey } from "../lib/api";
+import type { CreateSessionKeyResponse } from "../lib/api";
 
 const sampleOrders = [
   { id: "pm-10924", market: "Fed rate", side: "BUY", size: "20.0" },
@@ -18,9 +23,39 @@ export default function HomePage() {
     connect,
     disconnect,
   } = useWallet();
-  const { currentStep, isInitializing, isReady, error, initialize } = useTrading();
+  const {
+    currentStep,
+    isInitializing,
+    isReady,
+    error,
+    initialize,
+    sessionKeyId,
+    sessionKeyAddress,
+  } = useTrading();
+
+  const [sessionKeyAuthorized, setSessionKeyAuthorized] = useState(false);
+  const [relationshipId, setRelationshipId] = useState<string>();
+  const [sessionKey, setSessionKey] = useState<CreateSessionKeyResponse>();
 
   const connected = Boolean(eoaAddress);
+
+  const handleCreateSessionKeyForRelationship = async (relId: string) => {
+    if (!safeAddress) return;
+    try {
+      const key = await createSessionKey({
+        follower_wallet_address: safeAddress,
+        relationship_id: relId,
+        expiry_days: 7,
+      });
+      setSessionKey(key);
+    } catch (err) {
+      console.error("Failed to create session key for relationship:", err);
+    }
+  };
+
+  const handleSessionKeyCreated = (key: CreateSessionKeyResponse) => {
+    setSessionKey(key);
+  };
 
   return (
     <main className="container">
@@ -82,40 +117,44 @@ export default function HomePage() {
           {error ? <p className="muted">{error}</p> : null}
         </div>
 
-        <div className="card">
-          <h2>Relationship status</h2>
-          <p className="muted">
-            Active copy relationships and leader configurations.
-          </p>
-          <div className="status-line">
-            <span>Leader</span>
-            <span className="tag">No active leader</span>
-          </div>
-          <div className="status-line">
-            <span>Allocation</span>
-            <span>$0.00</span>
-          </div>
-          <div className="status-line">
-            <span>Max daily loss</span>
-            <span>$0.00</span>
-          </div>
-          <h3>Activate a relationship</h3>
-          <div className="field">
-            <label htmlFor="leader">Leader address</label>
-            <input id="leader" placeholder="0xLeaderWallet" />
-          </div>
-          <div className="inline">
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="allocation">Allocation (USDC)</label>
-              <input id="allocation" placeholder="250" />
+        {connected && (
+          <>
+            <SessionKeyManager
+              initialSessionKey={sessionKey}
+              onSessionKeyCreated={handleSessionKeyCreated}
+              onSessionKeyAuthorized={() => {
+                setSessionKeyAuthorized(true);
+              }}
+            />
+
+            <RelationshipSetup
+              sessionKeyId={sessionKey?.session_key_id}
+              sessionKeyAuthorized={sessionKeyAuthorized}
+              onRelationshipCreated={(id: string) => {
+                setRelationshipId(id);
+              }}
+              onRelationshipActivated={() => {
+                console.log("Relationship activated:", relationshipId);
+              }}
+              onCreateSessionKey={handleCreateSessionKeyForRelationship}
+            />
+          </>
+        )}
+
+        {relationshipId && (
+          <div className="card">
+            <h2>Relationship Status</h2>
+            <p className="muted">Active copy trading relationship.</p>
+            <div className="status-line">
+              <span>Relationship ID</span>
+              <span className="mono">{relationshipId}</span>
             </div>
-            <div className="field" style={{ flex: 1 }}>
-              <label htmlFor="slippage">Max slippage (bps)</label>
-              <input id="slippage" placeholder="75" />
+            <div className="status-line">
+              <span>Status</span>
+              <span className="tag">Active</span>
             </div>
           </div>
-          <button className="button">Activate copy</button>
-        </div>
+        )}
 
         <div className="card">
           <h2>Orders</h2>

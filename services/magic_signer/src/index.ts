@@ -18,7 +18,7 @@ app.get("/health", (req: Request, res: Response) => {
 // Signing endpoint
 app.post("/sign", async (req: Request, res: Response) => {
   try {
-    const { typedData, magicEoaAddress } = req.body;
+    const { typedData, magicEoaAddress, didToken } = req.body;
 
     // Validate request
     if (!typedData) {
@@ -47,7 +47,13 @@ app.post("/sign", async (req: Request, res: Response) => {
     }
 
     // Sign the typed data
-    const signature = await signTypedData(config, magicEoaAddress, typedData);
+    // Note: didToken is optional but recommended for backend authentication
+    const signature = await signTypedData(
+      config,
+      magicEoaAddress,
+      typedData,
+      didToken
+    );
 
     res.json({
       signature,
