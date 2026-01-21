@@ -99,9 +99,17 @@ impl PolymarketClient {
             return self.fetch_from_gamma_api(token_id).await;
         }
 
-        let markets: Vec<MarketResponse> = response.json().await.map_err(|e| {
+        // The API returns {"data": [...]} wrapper
+        #[derive(Deserialize)]
+        struct ApiResponse {
+            data: Vec<MarketResponse>,
+        }
+
+        let api_response: ApiResponse = response.json().await.map_err(|e| {
             ChainWatcherError::PolymarketApi(format!("Failed to parse response: {}", e))
         })?;
+
+        let markets = api_response.data;
 
         // Find the market containing this token
         for market in markets {
@@ -148,18 +156,17 @@ impl PolymarketClient {
             )));
         }
 
+        // Gamma API uses camelCase and stringified JSON arrays
         #[derive(Debug, Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct GammaMarket {
             condition_id: Option<String>,
             #[allow(dead_code)]
             question: Option<String>,
-            tokens: Option<Vec<GammaToken>>,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct GammaToken {
-            token_id: Option<String>,
-            outcome: Option<String>,
+            /// Stringified JSON array of token IDs: "[\"token1\", \"token2\"]"
+            clob_token_ids: Option<String>,
+            /// Stringified JSON array of outcomes: "[\"Yes\", \"No\"]"
+            outcomes: Option<String>,
         }
 
         let markets: Vec<GammaMarket> = response.json().await.map_err(|e| {
@@ -167,27 +174,38 @@ impl PolymarketClient {
         })?;
 
         for market in markets {
-            if let Some(tokens) = &market.tokens {
-                for token in tokens {
-                    if token.token_id.as_deref() == Some(token_id) {
-                        let outcome = match token.outcome.as_deref() {
-                            Some("Yes") | Some("YES") => Outcome::Yes,
-                            Some("No") | Some("NO") => Outcome::No,
-                            _ => Outcome::Other,
-                        };
+            // Parse stringified JSON arrays
+            let token_ids: Vec<String> = market
+                .clob_token_ids
+                .as_ref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
 
-                        let market_id = market
-                            .condition_id
-                            .clone()
-                            .unwrap_or_else(|| format!("unknown_{}", &token_id[..8.min(token_id.len())]));
+            let outcomes: Vec<String> = market
+                .outcomes
+                .as_ref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
 
-                        return Ok(MarketTokenInfo {
-                            token_id: token_id.to_string(),
-                            market_id,
-                            outcome,
-                        });
-                    }
-                }
+            // Find token index and match with outcome
+            if let Some(idx) = token_ids.iter().position(|t| t == token_id) {
+                let outcome_str = outcomes.get(idx).map(|s| s.as_str());
+                let outcome = match outcome_str {
+                    Some("Yes") | Some("YES") => Outcome::Yes,
+                    Some("No") | Some("NO") => Outcome::No,
+                    _ => Outcome::Other,
+                };
+
+                let market_id = market
+                    .condition_id
+                    .clone()
+                    .unwrap_or_else(|| format!("unknown_{}", &token_id[..8.min(token_id.len())]));
+
+                return Ok(MarketTokenInfo {
+                    token_id: token_id.to_string(),
+                    market_id,
+                    outcome,
+                });
             }
         }
 

@@ -5,8 +5,10 @@ use std::env;
 
 use crate::error::{ChainWatcherError, Result};
 
-/// Default Polymarket CTF Exchange contract address on Polygon.
-pub const DEFAULT_CTF_ADDRESS: Address = address!("4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E");
+/// Default Polymarket CTF (Conditional Token Framework) contract address on Polygon.
+/// This is the ERC-1155 token contract where position tokens are minted/transferred.
+/// Note: 0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E is the CTF Exchange (order matching).
+pub const DEFAULT_CTF_ADDRESS: Address = address!("4D97DCd97eC945f40cF65F87097ACe5EA0476045");
 
 /// Default number of blocks to look back on startup for catch-up.
 pub const DEFAULT_CATCHUP_LOOKBACK: u64 = 1000;
@@ -126,11 +128,11 @@ mod tests {
 
     #[test]
     fn test_default_ctf_address() {
-        // Verify the default address is correct (Polymarket CTF on Polygon)
+        // Verify the default address is correct (Polymarket CTF Token contract on Polygon)
         // Note: alloy formats addresses in lowercase
         assert_eq!(
             format!("{:?}", DEFAULT_CTF_ADDRESS).to_lowercase(),
-            "0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e"
+            "0x4d97dcd97ec945f40cf65f87097ace5ea0476045"
         );
     }
 
