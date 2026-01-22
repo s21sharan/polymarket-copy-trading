@@ -78,7 +78,8 @@ services:
       - POLYGON_WS_URL=${POLYGON_WS_URL}
       - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
       - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
-      - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-1000}
+      - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-10}
+      - CATCHUP_BATCH_SIZE=${CATCHUP_BATCH_SIZE:-9}
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
       redis:
@@ -166,8 +167,7 @@ services:
       dockerfile: Dockerfile
     container_name: copytrading-signer
     command: ["./signer"]
-    ports:
-      - "3002:3001"
+    # No external port needed - only accessed internally by order_router via http://signer:3001
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis:6379

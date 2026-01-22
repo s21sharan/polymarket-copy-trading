@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [[bin]]
+name = "signer"
+path = "src/main.rs"
+
+[[bin]]
 name = "keygen"
 path = "src/bin/keygen.rs"
 
@@ -30,3 +34,5 @@ sha3 = "0.10"
 aes-gcm = "0.10"
 hex = "0.4"
 rand = "0.8"
+axum = { workspace = true }
+tower-http = { workspace = true }

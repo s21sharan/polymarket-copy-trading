@@ -3,7 +3,8 @@
 //! Consumes RebalancePlanV1 from Redis stream, performs risk checks,
 //! and emits OrderIntentV1 to downstream consumers.
 
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 use tracing_subscriber::EnvFilter;
@@ -36,10 +37,13 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // Initialize database pool
+    // Disable statement caching for PgBouncer compatibility
+    let connect_options = PgConnectOptions::from_str(&config.database_url)?
+        .statement_cache_capacity(0);
     let db_pool = Arc::new(
         PgPoolOptions::new()
             .max_connections(5)
-            .connect(&config.database_url)
+            .connect_with(connect_options)
             .await?,
     );
 
