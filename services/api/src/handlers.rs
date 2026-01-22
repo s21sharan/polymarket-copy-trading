@@ -113,8 +113,17 @@ pub async fn create_session_key(
     contracts::normalize_address(&req.follower_wallet_address)
         .map_err(|e| ApiError::Validation(format!("Invalid wallet address: {}", e)))?;
     
-    // Look up wallet by address (will return error if not found)
-    let follower_wallet_id = db::get_wallet_by_address(&pool, &req.follower_wallet_address).await?;
+    // Get or create wallet - if wallet doesn't exist, create it with a placeholder user
+    let follower_wallet_id = match db::get_wallet_by_address(&pool, &req.follower_wallet_address).await {
+        Ok(wallet_id) => wallet_id,
+        Err(ApiError::NotFound(_)) => {
+            // Wallet doesn't exist, create it with a placeholder user
+            let placeholder_email = format!("wallet_{}@placeholder.local", req.follower_wallet_address.to_lowercase());
+            let user_id = db::get_user_or_create(&pool, &placeholder_email).await?;
+            db::get_wallet_or_create(&pool, user_id, &req.follower_wallet_address, "smart_wallet").await?
+        }
+        Err(e) => return Err(e),
+    };
 
     let expiry_days = req.expiry_days.unwrap_or(7);
     let valid_until = Utc::now() + Duration::days(expiry_days as i64);
@@ -232,6 +241,13 @@ pub async fn create_magic_session(
     State(pool): State<PgPool>,
     Json(req): Json<CreateMagicSessionRequest>,
 ) -> Result<Json<CreateMagicSessionResponse>> {
+    tracing::info!(
+        "Creating magic session: follower={}, magic_eoa={}, safe={}, has_creds={}",
+        req.follower_wallet_address,
+        req.magic_eoa_address,
+        req.safe_proxy_address,
+        !req.clob_api_key.is_empty()
+    );
     // Validate address format
     contracts::normalize_address(&req.follower_wallet_address)
         .map_err(|e| ApiError::Validation(format!("Invalid wallet address: {}", e)))?;
@@ -240,7 +256,17 @@ pub async fn create_magic_session(
     contracts::normalize_address(&req.safe_proxy_address)
         .map_err(|e| ApiError::Validation(format!("Invalid Safe proxy address: {}", e)))?;
 
-    let follower_wallet_id = db::get_wallet_by_address(&pool, &req.follower_wallet_address).await?;
+    // Get or create wallet - if wallet doesn't exist, create it with a placeholder user
+    let follower_wallet_id = match db::get_wallet_by_address(&pool, &req.follower_wallet_address).await {
+        Ok(wallet_id) => wallet_id,
+        Err(ApiError::NotFound(_)) => {
+            // Wallet doesn't exist, create it with a placeholder user
+            let placeholder_email = format!("wallet_{}@placeholder.local", req.follower_wallet_address.to_lowercase());
+            let user_id = db::get_user_or_create(&pool, &placeholder_email).await?;
+            db::get_wallet_or_create(&pool, user_id, &req.follower_wallet_address, "smart_wallet").await?
+        }
+        Err(e) => return Err(e),
+    };
 
     let magic_session_id = db::create_magic_session(
         &pool,

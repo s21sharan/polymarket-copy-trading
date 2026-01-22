@@ -1,0 +1,207 @@
+import { useState, useCallback } from "react";
+import { useWallet } from "../providers/WalletContext";
+import { useTrading } from "../providers/TradingContext";
+import {
+  createMagicSession,
+  createSessionKey,
+  createRelationship,
+  activateRelationship,
+  getLeaders,
+  type Leader,
+} from "../lib/api";
+import useSessionKeyAuthorization from "./useSessionKeyAuthorization";
+
+export type OnboardingStep = 1 | 2 | 3;
+
+export interface OnboardingState {
+  currentStep: OnboardingStep;
+  email: string;
+  leaders: Leader[];
+  selectedLeaderId: string;
+  allocation: string;
+  maxPerTrade: string;
+  maxTotalExposure: string;
+  dailyLossLimit: string;
+  isLoading: boolean;
+  error?: string;
+}
+
+export default function useOnboarding() {
+  const { eoaAddress, safeAddress, connect, magicAvailable } = useWallet();
+  const { initialize } = useTrading();
+  const { authorizeSessionKey } = useSessionKeyAuthorization();
+
+  const [state, setState] = useState<OnboardingState>({
+    currentStep: 1,
+    email: "",
+    leaders: [],
+    selectedLeaderId: "",
+    allocation: "250",
+    maxPerTrade: "100",
+    maxTotalExposure: "1000",
+    dailyLossLimit: "50",
+    isLoading: false,
+  });
+
+  const loadLeaders = useCallback(async () => {
+    try {
+      const leadersList = await getLeaders();
+      setState((prev) => ({
+        ...prev,
+        leaders: leadersList,
+        selectedLeaderId: leadersList.length > 0 ? leadersList[0].id : "",
+      }));
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : "Failed to load traders",
+      }));
+    }
+  }, []);
+
+  const handleStep1 = useCallback(
+    async (email: string) => {
+      if (!magicAvailable) {
+        setState((prev) => ({
+          ...prev,
+          error: "Magic Link is not configured",
+        }));
+        return;
+      }
+
+      setState((prev) => ({ ...prev, email, isLoading: true, error: undefined }));
+
+      try {
+        await connect();
+        setState((prev) => ({ ...prev, currentStep: 2, isLoading: false }));
+      } catch (err) {
+        setState((prev) => ({
+          ...prev,
+          error: err instanceof Error ? err.message : "Failed to connect wallet",
+          isLoading: false,
+        }));
+      }
+    },
+    [connect, magicAvailable]
+  );
+
+  const handleStep2 = useCallback(async () => {
+    if (!eoaAddress || !safeAddress) {
+      setState((prev) => ({
+        ...prev,
+        error: "Wallet not connected",
+      }));
+      return;
+    }
+
+    setState((prev) => ({ ...prev, isLoading: true, error: undefined }));
+
+    try {
+      // Initialize trading session (creates Safe, gets credentials, creates Magic session)
+      // This already does everything we need, so we don't need to duplicate the work
+      await initialize();
+
+      // Load leaders for step 3
+      await loadLeaders();
+
+      setState((prev) => ({ ...prev, currentStep: 3, isLoading: false }));
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : "Failed to setup trading account",
+        isLoading: false,
+      }));
+    }
+  }, [eoaAddress, safeAddress, initialize, loadLeaders]);
+
+  const handleStep3 = useCallback(async () => {
+    if (!safeAddress || !state.selectedLeaderId) {
+      setState((prev) => ({
+        ...prev,
+        error: "Please select a trader to follow",
+      }));
+      return;
+    }
+
+    setState((prev) => ({ ...prev, isLoading: true, error: undefined }));
+
+    try {
+      // Create session key
+      const sessionKey = await createSessionKey({
+        follower_wallet_address: safeAddress,
+        expiry_days: 7,
+      });
+
+      // Compute policy hash
+      const policyJson = JSON.stringify({
+        max_per_market_usdc: parseFloat(state.maxPerTrade),
+        max_total_exposure_usdc: parseFloat(state.maxTotalExposure),
+        max_daily_loss_usdc: parseFloat(state.dailyLossLimit),
+        allowed_operations: ["place_order"],
+        expiry_days: 7,
+      });
+
+      const encoder = new TextEncoder();
+      const data = encoder.encode(policyJson);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", data);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      const policyHash =
+        "0x" +
+        hashArray
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("")
+          .toLowerCase();
+
+      const expiryTimestamp = BigInt(
+        Math.floor(new Date(sessionKey.valid_until).getTime() / 1000)
+      );
+
+      // Authorize session key on-chain
+      await authorizeSessionKey(sessionKey.public_key, policyHash, expiryTimestamp);
+
+      // Create relationship
+      const relationship = await createRelationship({
+        follower_wallet: safeAddress,
+        leader_id: state.selectedLeaderId,
+        allocation_usdc: parseFloat(state.allocation),
+        max_per_market_usdc: parseFloat(state.maxPerTrade),
+        max_total_exposure_usdc: parseFloat(state.maxTotalExposure),
+        max_daily_loss_usdc: parseFloat(state.dailyLossLimit),
+        max_slippage_bps: 75,
+        min_liquidity_usdc: 500,
+      });
+
+      // Activate relationship
+      await activateRelationship(relationship.relationship_id, false);
+
+      // Store relationship ID for dashboard access
+      localStorage.setItem("relationshipId", relationship.relationship_id);
+
+      setState((prev) => ({ ...prev, isLoading: false }));
+
+      return relationship.relationship_id;
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        error: err instanceof Error ? err.message : "Failed to start trading",
+        isLoading: false,
+      }));
+      throw err;
+    }
+  }, [safeAddress, state, authorizeSessionKey]);
+
+  const updateField = useCallback(
+    (field: keyof OnboardingState, value: string) => {
+      setState((prev) => ({ ...prev, [field]: value }));
+    },
+    []
+  );
+
+  return {
+    state,
+    handleStep1,
+    handleStep2,
+    handleStep3,
+    updateField,
+  };
+}

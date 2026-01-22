@@ -33,8 +33,15 @@ impl Config {
     /// - `API_HOST`: Server host (default: "0.0.0.0")
     /// - `API_PORT`: Server port (default: 3000)
     pub fn from_env() -> Result<Self> {
-        let database_url = env::var("DATABASE_URL")
+        let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| ApiError::Config("DATABASE_URL is required".to_string()))?;
+
+        // Replace PgBouncer port (6543) with direct Postgres port (5432)
+        // PgBouncer transaction mode doesn't support prepared statements,
+        // but sqlx uses prepared statements by default, so we need direct connection
+        if database_url.contains(":6543") {
+            database_url = database_url.replace(":6543", ":5432");
+        }
 
         let host = env::var("API_HOST").unwrap_or_else(|_| DEFAULT_HOST.to_string());
 

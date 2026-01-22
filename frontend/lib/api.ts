@@ -47,8 +47,31 @@ async function apiRequest<T>(
   });
 
   if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || `API error: ${response.status}`);
+    // Try to get error details from response
+    let error: any;
+    let rawText = "";
+    try {
+      rawText = await response.text();
+      // Try to parse as JSON
+      if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
+        error = JSON.parse(rawText);
+      } else {
+        // Plain text error response
+        error = { error: rawText || response.statusText };
+      }
+      // Log the full response for debugging
+      console.error(`API Error (${response.status}) from ${API_BASE_URL}${endpoint}:`, {
+        status: response.status,
+        statusText: response.statusText,
+        error: error,
+        rawResponse: rawText.substring(0, 500), // First 500 chars
+      });
+    } catch (e) {
+      error = { error: rawText || response.statusText };
+      console.error(`API Error (${response.status}): Failed to parse error response:`, e, "Raw text:", rawText.substring(0, 200));
+    }
+    const errorMessage = error.error || error.message || rawText || response.statusText;
+    throw new Error(errorMessage || `API error: ${response.status}`);
   }
 
   return response.json();
@@ -63,6 +86,22 @@ export async function createMagicSession(data: {
   clob_api_passphrase: string;
   relationship_id?: string;
 }): Promise<{ magic_session_id: string }> {
+  // Validate required fields
+  if (!data.clob_api_key || !data.clob_api_secret || !data.clob_api_passphrase) {
+    throw new Error("CLOB API credentials are required. Please ensure your wallet is connected and API credentials are generated.");
+  }
+  
+  // Log the request data (without sensitive info) for debugging
+  console.log('Creating magic session with:', {
+    follower_wallet_address: data.follower_wallet_address,
+    magic_eoa_address: data.magic_eoa_address,
+    safe_proxy_address: data.safe_proxy_address,
+    has_creds: !!(data.clob_api_key && data.clob_api_secret && data.clob_api_passphrase),
+    key_length: data.clob_api_key?.length || 0,
+    secret_length: data.clob_api_secret?.length || 0,
+    passphrase_length: data.clob_api_passphrase?.length || 0,
+  });
+  
   return apiRequest<{ magic_session_id: string }>('/magic-sessions', {
     method: 'POST',
     body: JSON.stringify(data),

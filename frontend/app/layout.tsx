@@ -1,5 +1,5 @@
 import "../styles/globals.css";
-import Providers from "../providers";
+import ClientProviders from "./client-providers";
 
 export const metadata = {
   title: "Polymarket Copy Trading",
@@ -14,7 +14,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
-        <Providers>{children}</Providers>
+        <ClientProviders>{children}</ClientProviders>
       </body>
     </html>
   );

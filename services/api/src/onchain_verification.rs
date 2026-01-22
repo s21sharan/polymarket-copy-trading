@@ -11,24 +11,28 @@ use std::sync::Arc;
 
 use crate::error::{ApiError, Result};
 
-// Smart wallet contract interface for session key authorization.
-// NOTE: This is a placeholder interface. The exact contract interface
-// depends on the smart wallet implementation (e.g., ERC-4337 account abstraction).
-// This should be updated to match the actual smart wallet contract.
+// SessionKeyModule contract interface for session key authorization.
+// This matches the deployed SessionKeyModule contract.
 sol! {
     #[sol(rpc)]
     interface ISmartWallet {
-        /// Check if a session key is authorized for this wallet.
+        /// Check if a session key is authorized for a Safe wallet.
         /// Returns true if the session key is authorized, false otherwise.
-        function isAuthorized(address sessionKey) external view returns (bool);
+        /// @param safe The Safe wallet address
+        /// @param sessionKey The session key address to check
+        function isAuthorized(address safe, address sessionKey) external view returns (bool);
 
         /// Get the policy hash for a session key.
         /// Returns the policy hash as bytes32, or 0 if not authorized.
-        function getSessionKeyPolicy(address sessionKey) external view returns (bytes32);
+        /// @param safe The Safe wallet address
+        /// @param sessionKey The session key address
+        function getSessionKeyPolicy(address safe, address sessionKey) external view returns (bytes32);
 
         /// Get the expiry timestamp for a session key.
         /// Returns the Unix timestamp when the session key expires, or 0 if not authorized.
-        function getSessionKeyExpiry(address sessionKey) external view returns (uint256);
+        /// @param safe The Safe wallet address
+        /// @param sessionKey The session key address
+        function getSessionKeyExpiry(address safe, address sessionKey) external view returns (uint256);
     }
 }
 
@@ -114,8 +118,9 @@ impl OnChainVerifier {
         let contract = ISmartWallet::new(contract_addr, provider.clone());
 
         // Check if session key is authorized
+        // Note: SessionKeyModule requires both safe and sessionKey parameters
         let is_authorized = contract
-            .isAuthorized(session_key_addr)
+            .isAuthorized(wallet_addr, session_key_addr)
             .call()
             .await
             .map_err(|e| {
@@ -134,7 +139,7 @@ impl OnChainVerifier {
 
         // Verify policy hash matches
         let onchain_policy_hash = contract
-            .getSessionKeyPolicy(session_key_addr)
+            .getSessionKeyPolicy(wallet_addr, session_key_addr)
             .call()
             .await
             .map_err(|e| {

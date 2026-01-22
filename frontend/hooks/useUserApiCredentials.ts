@@ -22,20 +22,41 @@ export default function useUserApiCredentials() {
   });
 
   const resolveCredentials = useCallback(async () => {
-    if (!ethersSigner) return null;
-    if (credentials) return credentials;
+    if (!ethersSigner) {
+      console.warn("resolveCredentials: No ethersSigner available");
+      return null;
+    }
+    if (credentials) {
+      console.log("resolveCredentials: Using cached credentials");
+      return credentials;
+    }
 
+    console.log("resolveCredentials: Creating/deriving API credentials...");
     const tempClient = new ClobClient(CLOB_BASE_URL, CHAIN_ID, ethersSigner);
     let creds: UserApiCredentials;
 
     try {
+      console.log("resolveCredentials: Attempting to derive API key...");
       creds = (await tempClient.deriveApiKey()) as UserApiCredentials;
+      console.log("resolveCredentials: Successfully derived API key");
     } catch (error) {
-      creds = (await tempClient.createApiKey()) as UserApiCredentials;
+      console.log("resolveCredentials: Derive failed, attempting to create new API key...", error);
+      try {
+        creds = (await tempClient.createApiKey()) as UserApiCredentials;
+        console.log("resolveCredentials: Successfully created API key");
+      } catch (createError) {
+        console.error("resolveCredentials: Failed to create API key:", createError);
+        throw new Error(`Failed to get API credentials: ${createError instanceof Error ? createError.message : String(createError)}`);
+      }
+    }
+
+    if (!creds || !creds.key || !creds.secret || !creds.passphrase) {
+      throw new Error("API credentials are missing required fields");
     }
 
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(creds));
     setCredentials(creds);
+    console.log("resolveCredentials: Credentials saved and returned");
     return creds;
   }, [credentials, ethersSigner]);
 

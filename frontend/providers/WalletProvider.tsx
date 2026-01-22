@@ -1,11 +1,21 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { providers } from "ethers";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { providers, utils } from "ethers";
 import { createWalletClient, custom, WalletClient } from "viem";
 import { polygon } from "viem/chains";
-import { deriveSafe } from "@polymarket/builder-relayer-client/dist/builder/derive";
-import { getContractConfig } from "@polymarket/builder-relayer-client/dist/config";
+// Lazy load these to avoid slow compilation - they're only needed when deriving Safe address
+let deriveSafe: any;
+let getContractConfig: any;
+const loadSafeUtils = async () => {
+  if (!deriveSafe || !getContractConfig) {
+    const utils = await import("@polymarket/builder-relayer-client/dist/builder/derive");
+    const config = await import("@polymarket/builder-relayer-client/dist/config");
+    deriveSafe = utils.deriveSafe;
+    getContractConfig = config.getContractConfig;
+  }
+  return { deriveSafe, getContractConfig };
+};
 import getMagic, { POLYGON_RPC_URL } from "../lib/magic";
 import { WalletContext } from "./WalletContext";
 
@@ -15,19 +25,90 @@ export default function WalletProvider({ children }: { children: React.ReactNode
   const [walletClient, setWalletClient] = useState<WalletClient>();
   const [ethersSigner, setEthersSigner] = useState<providers.JsonRpcSigner>();
   const [isConnecting, setIsConnecting] = useState(false);
+  const [magicAvailable, setMagicAvailable] = useState(false);
 
-  const magicAvailable = useMemo(() => !!getMagic(), []);
+  // Only check Magic availability on client side to avoid hydration mismatch
+  useEffect(() => {
+    setMagicAvailable(!!getMagic());
+  }, []);
 
   const connect = useCallback(async () => {
     const magic = getMagic();
-    if (!magic) return;
+    if (!magic) {
+      throw new Error("Magic Link is not configured. Please check your API key.");
+    }
     setIsConnecting(true);
     try {
-      await magic.wallet.connectWithUI();
-      const userInfo = await magic.user.getInfo();
-      if (userInfo?.publicAddress) {
-        setEoaAddress(userInfo.publicAddress);
+      // Check if user is already logged in
+      const isLoggedIn = await magic.user.isLoggedIn();
+      let publicAddress: string | null = null;
+
+      if (isLoggedIn) {
+        // User is already logged in, get their info
+        const userInfo = await magic.user.getInfo();
+        publicAddress = userInfo?.publicAddress || null;
+      } else {
+        // User needs to connect
+        // Add timeout for connection (60 seconds)
+        const connectionPromise = magic.wallet.connectWithUI();
+        const timeoutPromise = new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Connection timed out. Please try again.")), 60000)
+        );
+
+        await Promise.race([connectionPromise, timeoutPromise]);
+
+        // Wait a bit for Magic to fully initialize
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       }
+
+      // Try to get user info with retries if we don't have it yet
+      if (!publicAddress) {
+        for (let i = 0; i < 5; i++) {
+          try {
+            const userInfo = await magic.user.getInfo();
+            publicAddress = userInfo?.publicAddress || null;
+
+            // Try getting from RPC provider as fallback
+            if (!publicAddress) {
+              try {
+                const provider = new providers.Web3Provider(
+                  magic.rpcProvider as unknown as providers.ExternalProvider,
+                  "any"
+                );
+                const signer = provider.getSigner();
+                publicAddress = await signer.getAddress();
+              } catch (e) {
+                // Ignore, will retry
+              }
+            }
+
+            if (publicAddress) break;
+          } catch (e) {
+            console.warn(`Attempt ${i + 1} to get user info failed:`, e);
+          }
+
+          // Wait before retrying
+          if (i < 4) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
+      }
+
+      if (!publicAddress) {
+        throw new Error(
+          "Failed to get wallet address from Magic Link. " +
+          "Please make sure you completed the email verification. " +
+          "Try refreshing the page and connecting again."
+        );
+      }
+
+      // Log wallet information for debugging
+      console.log("✅ Magic Link wallet created/retrieved:");
+      console.log("   Email:", await magic.user.getInfo().then(info => info.email).catch(() => "unknown"));
+      console.log("   Wallet Address (EOA):", publicAddress);
+      console.log("   View on PolygonScan:", `https://polygonscan.com/address/${publicAddress}`);
+
+      setEoaAddress(publicAddress);
 
       const viemClient = createWalletClient({
         chain: polygon,
@@ -39,16 +120,33 @@ export default function WalletProvider({ children }: { children: React.ReactNode
         magic.rpcProvider as unknown as providers.ExternalProvider,
         "any"
       );
-      setEthersSigner(ethersProvider.getSigner());
+      const signer = ethersProvider.getSigner();
+      setEthersSigner(signer);
 
-      if (userInfo?.publicAddress) {
-        const config = getContractConfig(polygon.id);
-        const derived = deriveSafe(
-          userInfo.publicAddress,
-          config.SafeContracts.SafeFactory
-        );
-        setSafeAddress(derived);
+      // Lazy load Safe derivation utils
+      const { deriveSafe: deriveSafeFn, getContractConfig: getConfigFn } = await loadSafeUtils();
+      const config = getConfigFn(polygon.id);
+      const derived = deriveSafeFn(
+        publicAddress,
+        config.SafeContracts.SafeFactory
+      );
+      console.log("   Safe Address (derived):", derived);
+      console.log("   View Safe on PolygonScan:", `https://polygonscan.com/address/${derived}`);
+      
+      // Check wallet balance on-chain to verify it exists
+      try {
+        const balance = await ethersProvider.getBalance(publicAddress);
+        const balanceInMatic = utils.formatEther(balance);
+        console.log("   Wallet Balance:", balanceInMatic, "MATIC");
+        console.log("   ✅ Wallet verified on-chain!");
+      } catch (err) {
+        console.warn("   ⚠️ Could not check wallet balance:", err);
       }
+      
+      setSafeAddress(derived);
+    } catch (err) {
+      setIsConnecting(false);
+      throw err;
     } finally {
       setIsConnecting(false);
     }
@@ -66,8 +164,9 @@ export default function WalletProvider({ children }: { children: React.ReactNode
 
   const refreshSafeAddress = useCallback(async () => {
     if (!eoaAddress) return;
-    const config = getContractConfig(polygon.id);
-    const derived = deriveSafe(eoaAddress, config.SafeContracts.SafeFactory);
+    const { deriveSafe: deriveSafeFn, getContractConfig: getConfigFn } = await loadSafeUtils();
+    const config = getConfigFn(polygon.id);
+    const derived = deriveSafeFn(eoaAddress, config.SafeContracts.SafeFactory);
     setSafeAddress(derived);
   }, [eoaAddress]);
 

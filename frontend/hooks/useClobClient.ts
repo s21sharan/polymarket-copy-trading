@@ -7,6 +7,17 @@ import { UserApiCredentials } from "./useUserApiCredentials";
 const CLOB_BASE_URL = "https://clob.polymarket.com";
 const CHAIN_ID = 137;
 
+// Get the base URL for API routes
+const getApiUrl = () => {
+  if (typeof window !== "undefined") {
+    return `${window.location.origin}/api/polymarket/sign`;
+  }
+  // Fallback for SSR (shouldn't happen in this hook, but just in case)
+  return process.env.NEXT_PUBLIC_API_URL 
+    ? `${process.env.NEXT_PUBLIC_API_URL}/api/polymarket/sign`
+    : "http://localhost:3000/api/polymarket/sign";
+};
+
 export default function useClobClient(credentials?: UserApiCredentials | null) {
   const { ethersSigner, safeAddress } = useWallet();
 
@@ -15,7 +26,7 @@ export default function useClobClient(credentials?: UserApiCredentials | null) {
 
     const builderConfig = new BuilderConfig({
       remoteBuilderConfig: {
-        url: "/api/polymarket/sign",
+        url: getApiUrl(),
       },
     });
 

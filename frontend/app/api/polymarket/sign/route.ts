@@ -14,9 +14,14 @@ export async function POST(request: NextRequest) {
   const { method, path, body } = await request.json();
   const sigTimestamp = Date.now().toString();
 
+  // Builder credentials are optional - only needed for Builder API requests
+  // If missing, we'll return a clear error that the client can handle
   if (!credentials.key || !credentials.secret || !credentials.passphrase) {
     return NextResponse.json(
-      { error: "Builder credentials are missing." },
+      { 
+        error: "Builder API credentials are not configured. These are only needed if you want to deploy new Safe wallets via the Polymarket relayer.",
+        details: "If your Safe wallet is already deployed on-chain, deployment will be skipped automatically. If you need to deploy a new Safe, contact Polymarket for Builder API access."
+      },
       { status: 500 }
     );
   }

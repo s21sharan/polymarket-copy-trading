@@ -4,11 +4,14 @@
 //! session key creation, Magic Safe sessions, and relationship activation/pause/status.
 
 use axum::{
-    http::Method,
+    extract::rejection::JsonRejection,
+    http::{Method, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post},
-    Router,
+    Json, Router,
 };
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use std::str::FromStr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::signal;
@@ -18,6 +21,7 @@ use tower_http::{
     trace::TraceLayer,
 };
 use tracing_subscriber::EnvFilter;
+use serde_json::json;
 
 use api::{config::Config, handlers};
 
@@ -45,14 +49,43 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // Initialize database pool
+    // Disable statement caching for PgBouncer compatibility (Supabase uses transaction mode)
+    let connect_options = PgConnectOptions::from_str(&config.database_url)
+        .map_err(|e| anyhow::anyhow!("Invalid database URL: {}", e))?
+        .statement_cache_capacity(0);
     let db_pool = Arc::new(
         PgPoolOptions::new()
             .max_connections(10)
-            .connect(&config.database_url)
+            .connect_with(connect_options)
             .await?,
     );
 
     tracing::info!("Database connection established");
+
+    // Custom JSON rejection handler to provide better error messages
+    async fn handle_json_rejection(err: JsonRejection) -> Response {
+        let (status, error_message) = match err {
+            JsonRejection::JsonDataError(e) => {
+                (StatusCode::BAD_REQUEST, format!("Invalid JSON data: {}", e))
+            }
+            JsonRejection::JsonSyntaxError(e) => {
+                (StatusCode::BAD_REQUEST, format!("Invalid JSON syntax: {}", e))
+            }
+            JsonRejection::MissingJsonContentType(_) => {
+                (StatusCode::BAD_REQUEST, "Missing Content-Type: application/json".to_string())
+            }
+            _ => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("JSON deserialization error: {}", err),
+            ),
+        };
+
+        let body = Json(json!({
+            "error": error_message,
+        }));
+
+        (status, body).into_response()
+    }
 
     // Build application with routes
     let app = Router::new()
