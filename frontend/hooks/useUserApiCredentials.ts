@@ -39,14 +39,17 @@ export default function useUserApiCredentials() {
       console.log("resolveCredentials: Attempting to derive API key...");
       creds = (await tempClient.deriveApiKey()) as UserApiCredentials;
       console.log("resolveCredentials: Successfully derived API key");
-    } catch (error) {
-      console.log("resolveCredentials: Derive failed, attempting to create new API key...", error);
+    } catch (error: any) {
+      // deriveApiKey can fail if no key exists yet - that's expected for new users
+      const errorMessage = error?.response?.data?.error || error?.message || String(error);
+      console.log("resolveCredentials: Derive failed (this is normal for new users), attempting to create new API key...", errorMessage);
       try {
         creds = (await tempClient.createApiKey()) as UserApiCredentials;
         console.log("resolveCredentials: Successfully created API key");
-      } catch (createError) {
-        console.error("resolveCredentials: Failed to create API key:", createError);
-        throw new Error(`Failed to get API credentials: ${createError instanceof Error ? createError.message : String(createError)}`);
+      } catch (createError: any) {
+        const createErrorMessage = createError?.response?.data?.error || createError?.message || String(createError);
+        console.error("resolveCredentials: Failed to create API key:", createErrorMessage);
+        throw new Error(`Failed to get API credentials: ${createErrorMessage}`);
       }
     }
 

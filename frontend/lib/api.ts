@@ -52,6 +52,16 @@ async function apiRequest<T>(
     let rawText = "";
     try {
       rawText = await response.text();
+      // Check if it's an HTML error page (like Next.js 404) - means API service isn't running
+      if (rawText.includes('<!DOCTYPE html>') || rawText.includes('<html') || (response.status === 404 && rawText.includes('404'))) {
+        throw new Error(
+          `API service is not running on ${API_BASE_URL}.\n\n` +
+          `Please start the API service:\n` +
+          `  cd /Users/hmac/Workspace/polymarket-copy-trading\n` +
+          `  API_PORT=3001 cargo run -p api\n\n` +
+          `Or check if it's running on a different port and update NEXT_PUBLIC_API_URL in frontend/.env.local`
+        );
+      }
       // Try to parse as JSON
       if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
         error = JSON.parse(rawText);
@@ -67,6 +77,10 @@ async function apiRequest<T>(
         rawResponse: rawText.substring(0, 500), // First 500 chars
       });
     } catch (e) {
+      // If we already threw a helpful error about API not running, re-throw it
+      if (e instanceof Error && e.message.includes('API service is not running')) {
+        throw e;
+      }
       error = { error: rawText || response.statusText };
       console.error(`API Error (${response.status}): Failed to parse error response:`, e, "Raw text:", rawText.substring(0, 200));
     }
