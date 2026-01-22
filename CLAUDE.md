@@ -197,3 +197,37 @@ Reconciler service complete; all tests passing; ready for E2E testing with real 
 - All 136 reconciler tests pass; service runs and checks 21 relationships successfully
 - Database connection uses Supabase pooler at aws-1-us-west-1.pooler.supabase.com
 - Total workspace: 737 tests passing across 14 crates/services
+
+## 2026-01-22 – Compact Session
+
+### #CurrentFocus
+Added Leader tab to frontend for viewing leader transactions; fixed PgBouncer issues in all services.
+
+### #SessionChanges
+- Added new frontend "Leader" tab with dropdown selector and transaction display
+- Created `/app/leader/page.tsx` and `LeaderTransactions.tsx` component
+- Added `GET /leaders/:id/deltas` API endpoint to fetch leader position changes
+- Added `LeaderDeltaResponse` type, `get_leader_deltas()` db function, handler, route
+- Fixed PgBouncer "prepared statement" error in all 6 services (chain_watcher, api, etc.)
+- Added `statement_cache_capacity(0)` to all service main.rs files
+- Converted signer from library-only to standalone HTTP service with Axum endpoints
+- Fixed DATABASE_URL in .env: changed port 6543 → 5432 (session pooler)
+- Removed external port mapping for signer in docker-compose (internal only)
+- Added CATCHUP_BATCH_SIZE env var to chain_watcher in docker-compose
+
+### #NextSteps
+- Verify chain_watcher runs with batch_size=9 (Alchemy free tier 10-block limit)
+- Test Leader tab displays transactions when leader makes trades
+- Complete E2E test flow with running docker services
+
+### #BugsAndTheories
+- "prepared statement already exists" ⇒ use port 5432 not 6543, add statement_cache_capacity(0)
+- Signer container printing "library crate" ⇒ converted to proper HTTP service
+- Alchemy eth_getLogs 10-block limit ⇒ set CATCHUP_BATCH_SIZE=9 in docker-compose
+- Leader tab 404 error ⇒ API service needed restart after adding new route
+
+### #Background
+- Signer now exposes `/health`, `/keys/:id/validate`, `/keys/:id/sign` HTTP endpoints
+- Frontend env updated: NEXT_PUBLIC_API_URL=http://localhost:3000, frontend on port 3002
+- LeaderTransactions uses React Query with 30s auto-refresh for real-time updates
+- All services now have PgBouncer-compatible DB connections for Supabase
