@@ -91,6 +91,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/health", get(handlers::health_check))
         .route("/leaders", get(handlers::get_leaders))
+        .route("/leaders/:id/deltas", get(handlers::get_leader_deltas))
         .route("/copy", post(handlers::create_relationship))
         .route("/session-keys", post(handlers::create_session_key))
         .route("/magic-sessions", post(handlers::create_magic_session))

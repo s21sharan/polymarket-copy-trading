@@ -169,3 +169,34 @@ export async function getRelationshipStatus(
 ): Promise<RelationshipStatus> {
   return apiRequest<RelationshipStatus>(`/copy/${relationshipId}/status`);
 }
+
+export interface PositionDeltaItem {
+  token_id: string;
+  market_id: string;
+  outcome: string;
+  amount_delta: string;
+}
+
+export interface LeaderDeltaPayload {
+  leader_id: string;
+  leader_proxy_wallet: string;
+  block_number: number;
+  tx_hash: string;
+  log_index: number;
+  deltas: PositionDeltaItem[];
+  observed_at_ms: number;
+}
+
+export interface LeaderDelta {
+  id: number;
+  leader_id: string;
+  block_number: number;
+  tx_hash: string;
+  log_index: number;
+  payload: LeaderDeltaPayload;
+  observed_at: string;
+}
+
+export async function getLeaderDeltas(leaderId: string): Promise<LeaderDelta[]> {
+  return apiRequest<LeaderDelta[]>(`/leaders/${leaderId}/deltas`);
+}

@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, Result};
 use crate::types::{
-    LeaderResponse, OrderSummary, PlanSummary, RelationshipDetail, RelationshipStatusResponse,
+    LeaderDeltaResponse, LeaderResponse, OrderSummary, PlanSummary, RelationshipDetail,
+    RelationshipStatusResponse,
 };
 
 /// Get all active leaders.
@@ -732,4 +733,99 @@ pub async fn is_session_key_valid(pool: &PgPool, session_key_id: Uuid) -> Result
     }
 
     Ok(true)
+}
+
+/// Get leader deltas (position changes) for a specific leader.
+pub async fn get_leader_deltas(
+    pool: &PgPool,
+    leader_id: Uuid,
+    limit: i64,
+) -> Result<Vec<LeaderDeltaResponse>> {
+    // First verify leader exists
+    let _ = get_leader_by_id(pool, leader_id).await?;
+
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            id,
+            leader_id,
+            block_number,
+            tx_hash,
+            log_index,
+            payload,
+            observed_at
+        FROM leader_deltas
+        WHERE leader_id = $1
+        ORDER BY observed_at DESC
+        LIMIT $2
+        "#,
+    )
+    .bind(leader_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+
+    let deltas = rows
+        .into_iter()
+        .map(|row| LeaderDeltaResponse {
+            id: row.get("id"),
+            leader_id: row.get("leader_id"),
+            block_number: row.get("block_number"),
+            tx_hash: row.get("tx_hash"),
+            log_index: row.get("log_index"),
+            payload: row.get("payload"),
+            observed_at: row.get("observed_at"),
+        })
+        .collect();
+
+    Ok(deltas)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Note: These tests require a database connection.
+    // They are marked as #[ignore] by default.
+    // Run with: cargo test --package api -- --ignored
+
+    fn get_database_url() -> String {
+        dotenv::dotenv().ok();
+        let _ = dotenv::from_path("../../.env");
+        let _ = dotenv::from_path("../.env");
+
+        std::env::var("DATABASE_URL_DIRECT")
+            .or_else(|_| std::env::var("DATABASE_URL"))
+            .expect("DATABASE_URL_DIRECT or DATABASE_URL must be set")
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_get_leader_deltas_nonexistent_leader() {
+        dotenv::dotenv().ok();
+        let pool = PgPool::connect(&get_database_url()).await.unwrap();
+
+        // Use a random UUID that doesn't exist
+        let leader_id = Uuid::new_v4();
+        let result = get_leader_deltas(&pool, leader_id, 100).await;
+
+        // Should return NotFound error for non-existent leader
+        assert!(result.is_err());
+        match result {
+            Err(ApiError::NotFound(_)) => {}
+            _ => panic!("Expected NotFound error"),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn test_get_leaders() {
+        dotenv::dotenv().ok();
+        let pool = PgPool::connect(&get_database_url()).await.unwrap();
+
+        // Should return a list (possibly empty) without error
+        let leaders = get_leaders(&pool).await.unwrap();
+        // We can't assert the exact count, just that it succeeds
+        assert!(leaders.iter().all(|l| l.is_active));
+    }
 }

@@ -120,22 +120,151 @@ sqlx migrate run --database-url "$DATABASE_URL_DIRECT"
 sqlx migrate revert --database-url "$DATABASE_URL_DIRECT"
 ```
 
+## Docker Deployment (Production)
+
+### Prerequisites
+
+- Docker & Docker Compose v2+
+- Polygon RPC WebSocket URL (from Alchemy, Infura, or QuickNode)
+- Supabase Postgres database
+
+### Quick Start
+
+```bash
+# 1. Copy environment template
+cp .env.example .env
+
+# 2. Edit .env with your values (see Environment Variables below)
+
+# 3. Build all services
+docker compose build
+
+# 4. Start all services
+docker compose up -d
+
+# 5. Check status
+docker compose ps
+
+# 6. View logs
+docker compose logs -f
+```
+
+### Services
+
+| Service | Port | Description |
+|---------|------|-------------|
+| `redis` | 6379 | Message broker for inter-service communication |
+| `api` | 3000 | REST API for frontend |
+| `signer` | 3002 | Session key signing service |
+| `chain_watcher` | - | Monitors Polygon for leader trades |
+| `portfolio_engine` | - | Computes target positions |
+| `execution_engine` | - | Risk checks and order generation |
+| `order_router` | - | Signs and submits orders to CLOB |
+| `clob_ws` | - | WebSocket client for order book |
+| `reconciler` | - | Drift correction and recovery |
+
+### Docker Commands
+
+```bash
+# Build all images
+docker compose build
+
+# Build specific service
+docker compose build api
+
+# Start all services
+docker compose up -d
+
+# Start specific services
+docker compose up -d redis api signer
+
+# Stop all services
+docker compose down
+
+# View all logs
+docker compose logs -f
+
+# View specific service logs
+docker compose logs -f api chain_watcher
+
+# Restart a service
+docker compose restart api
+
+# Check service status
+docker compose ps
+
+# Remove all containers and volumes (careful!)
+docker compose down -v
+```
+
+### Health Checks
+
+```bash
+# Check API health
+curl http://localhost:3000/health
+
+# Check leaders endpoint
+curl http://localhost:3000/leaders
+
+# Check Redis
+docker compose exec redis redis-cli ping
+```
+
+### Troubleshooting
+
+**Services not starting:**
+```bash
+# Check logs for errors
+docker compose logs api
+
+# Verify environment variables
+docker compose config
+```
+
+**Database connection issues:**
+- Ensure `DATABASE_URL` uses port 5432 (direct connection)
+- Check that your IP is allowed in Supabase
+
+**Chain watcher not connecting:**
+- Verify `POLYGON_WS_URL` is a valid WebSocket URL
+- Check your Alchemy/Infura API key
+
 ## Architecture
 
 See `PLAN.md` for detailed architecture, message contracts, and development plan.
 
 ## Environment Variables
 
-Required:
-- `DATABASE_URL` - Pooled Postgres connection (port 6543)
-- `DATABASE_URL_DIRECT` - Direct Postgres connection (port 5432, for migrations)
-- `REDIS_URL` - Redis connection (default: `redis://localhost:6379`)
+### Required
 
-Optional:
-- `RUST_LOG` - Logging level (default: `info`)
-- `POLYGON_RPC_URL` - Polygon RPC endpoint
-- `CLOB_REST_URL` - Polymarket CLOB REST API URL
-- `CLOB_WS_URL` - Polymarket CLOB WebSocket URL
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `DATABASE_URL` | Postgres connection (port 5432 for Docker) | `postgresql://user:pass@host:5432/db` |
+| `POLYGON_WS_URL` | Polygon WebSocket for chain_watcher | `wss://polygon-mainnet.g.alchemy.com/v2/KEY` |
+| `ENCRYPTION_KEY` | 32-byte hex key for session key encryption | `64 hex characters` |
+
+### Optional
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `REDIS_URL` | `redis://localhost:6379` | Redis connection |
+| `RUST_LOG` | `info` | Logging level (trace, debug, info, warn, error) |
+| `POLYGON_RPC_URL` | - | Polygon HTTP RPC for catch-up queries |
+| `POLYMARKET_API_URL` | `https://clob.polymarket.com` | CLOB REST API |
+| `CLOB_WS_URL` | `wss://ws-subscriptions-clob.polymarket.com/ws/market` | CLOB WebSocket |
+| `RECONCILE_INTERVAL_SECS` | `300` | Reconciler check interval |
+| `CATCHUP_BLOCK_LOOKBACK` | `1000` | Blocks to scan on startup |
+
+### Getting a Polygon WebSocket URL
+
+1. **Alchemy** (recommended): https://alchemy.com
+   - Create account → Create App → Select "Polygon Mainnet"
+   - Copy: `wss://polygon-mainnet.g.alchemy.com/v2/YOUR_KEY`
+
+2. **Infura**: https://infura.io
+   - `wss://polygon-mainnet.infura.io/ws/v3/YOUR_KEY`
+
+3. **QuickNode**: https://quicknode.com
 
 ## Contributing
 

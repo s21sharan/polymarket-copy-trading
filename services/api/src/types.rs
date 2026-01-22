@@ -177,3 +177,15 @@ pub struct OrderSummary {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
+
+/// Leader delta (position change) response.
+#[derive(Debug, Clone, Serialize)]
+pub struct LeaderDeltaResponse {
+    pub id: i64,
+    pub leader_id: Uuid,
+    pub block_number: i64,
+    pub tx_hash: String,
+    pub log_index: i32,
+    pub payload: serde_json::Value,
+    pub observed_at: DateTime<Utc>,
+}

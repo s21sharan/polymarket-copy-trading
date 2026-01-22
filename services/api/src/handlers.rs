@@ -16,7 +16,8 @@ use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
     ActivateRelationshipRequest, CreateMagicSessionRequest, CreateMagicSessionResponse,
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
-    CreateSessionKeyResponse, LeaderResponse, RelationshipStatusResponse, SessionKeyPolicyResponse,
+    CreateSessionKeyResponse, LeaderDeltaResponse, LeaderResponse, RelationshipStatusResponse,
+    SessionKeyPolicyResponse,
 };
 use signing::{compute_policy_hash, SessionKeyPolicy};
 
@@ -24,6 +25,16 @@ use signing::{compute_policy_hash, SessionKeyPolicy};
 pub async fn get_leaders(State(pool): State<PgPool>) -> Result<Json<Vec<LeaderResponse>>> {
     let leaders = db::get_leaders(&pool).await?;
     Ok(Json(leaders))
+}
+
+/// Get leader deltas (position changes) for a specific leader.
+pub async fn get_leader_deltas(
+    State(pool): State<PgPool>,
+    Path(leader_id): Path<Uuid>,
+) -> Result<Json<Vec<LeaderDeltaResponse>>> {
+    // Fetch the most recent 100 deltas
+    let deltas = db::get_leader_deltas(&pool, leader_id, 100).await?;
+    Ok(Json(deltas))
 }
 
 /// Create a copy relationship.
