@@ -16,7 +16,7 @@ use crate::typed_data_builder::build_typed_data_for_order;
 use crate::types::{OrderIntentV1, OrderSubmitResultV1, OrderStatus, SignedOrderV1};
 use clob::{OrderType, Side};
 use signer::SignerService;
-use signing::{Signer, TypedData};
+use signing::TypedData;
 
 /// Process an order intent message for Magic Safe.
 /// Returns the OrderSubmitResultV1 to be published.
@@ -148,8 +148,9 @@ pub async fn process_order_intent<C: ClobClient>(
     let typed_data = build_typed_data_for_order(intent, &follower_wallet)?;
 
     // 6. Sign the order using session key
+    use signing::Signer;
     let signature = signer
-        .sign(&session_key_id, &typed_data)
+        .sign_typed_data(&session_key_id, &typed_data)
         .await
         .map_err(|e| {
             tracing::error!(
@@ -159,7 +160,7 @@ pub async fn process_order_intent<C: ClobClient>(
                 error = %e,
                 "Failed to sign order with session key"
             );
-            OrderRouterError::Signing(e.to_string())
+            OrderRouterError::Signing(e)
         })?;
 
     tracing::info!(

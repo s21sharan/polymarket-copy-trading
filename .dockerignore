@@ -1,0 +1,38 @@
+# Build artifacts
+target/
+**/*.rs.bk
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Environment files (use docker-compose env vars instead)
+.env
+.env.local
+.env.*
+
+# Documentation
+*.md
+!README.md
+docs/
+
+# Frontend (built separately)
+frontend/
+
+# Scripts and tests
+scripts/
+tests/
+
+# Docker files (we don't need these in the build context)
+docker-compose*.yml
+Dockerfile*
+
+# Misc
+.DS_Store
+*.log

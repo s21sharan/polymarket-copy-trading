@@ -1,19 +1,239 @@
+# =============================================================================
+# Docker Compose for Polymarket Copy Trading System
+# =============================================================================
+#
+# Usage:
+#   docker compose up -d              # Start all services
+#   docker compose up -d api          # Start specific service
+#   docker compose logs -f            # View all logs
+#   docker compose logs -f api        # View specific service logs
+#   docker compose down               # Stop all services
+#   docker compose ps                 # Check service status
+#
+# Build:
+#   docker compose build              # Build all images
+#   docker compose build --no-cache   # Force rebuild
+#
+# =============================================================================
+
 services:
+  # ---------------------------------------------------------------------------
+  # Infrastructure
+  # ---------------------------------------------------------------------------
   redis:
-    image: redis:alpine
-    container_name: polymarket-redis
+    image: redis:7-alpine
+    container_name: copytrading-redis
     ports:
       - "6379:6379"
-    command: redis-server --appendonly yes
     volumes:
-      - redis-data:/data
+      - redis_data:/data
+    command: redis-server --appendonly yes
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
+      interval: 10s
+      timeout: 5s
       retries: 5
     restart: unless-stopped
+    networks:
+      - copytrading
 
+  # ---------------------------------------------------------------------------
+  # API Service - REST API for frontend
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-api
+    command: ["./api"]
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - API_HOST=0.0.0.0
+      - API_PORT=3000
+      - RUST_LOG=${RUST_LOG:-info}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:3000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+  # ---------------------------------------------------------------------------
+  # Chain Watcher - Monitors Polygon for leader trades
+  # ---------------------------------------------------------------------------
+  chain_watcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-chain-watcher
+    command: ["./chain_watcher"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
+      - POLYGON_WS_URL=${POLYGON_WS_URL}
+      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
+      - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
+      - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-1000}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+  # ---------------------------------------------------------------------------
+  # Portfolio Engine - Computes target positions
+  # ---------------------------------------------------------------------------
+  portfolio_engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-portfolio-engine
+    command: ["./portfolio_engine"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
+      - CONSUMER_NAME=portfolio_engine
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+  # ---------------------------------------------------------------------------
+  # Execution Engine - Risk checks and order generation
+  # ---------------------------------------------------------------------------
+  execution_engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-execution-engine
+    command: ["./execution_engine"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
+      - CONSUMER_NAME=execution_engine
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+  # ---------------------------------------------------------------------------
+  # Order Router - Signs and submits orders to CLOB
+  # ---------------------------------------------------------------------------
+  order_router:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-order-router
+    command: ["./order_router"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
+      - CONSUMER_NAME=order_router
+      - CLOB_REST_URL=${CLOB_REST_URL:-https://clob.polymarket.com}
+      - MAGIC_SIGNER_SERVICE_URL=http://signer:3001
+      - POLY_API_KEY=${POLY_API_KEY:-}
+      - POLY_SECRET=${POLY_SECRET:-}
+      - POLY_PASSPHRASE=${POLY_PASSPHRASE:-}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+      signer:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+  # ---------------------------------------------------------------------------
+  # Signer - Session key signing service
+  # ---------------------------------------------------------------------------
+  signer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-signer
+    command: ["./signer"]
+    ports:
+      - "3002:3001"
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
+      - SIGNER_HOST=0.0.0.0
+      - SIGNER_PORT=3001
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+  # ---------------------------------------------------------------------------
+  # CLOB WebSocket - Real-time order book and fill events
+  # ---------------------------------------------------------------------------
+  clob_ws:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-clob-ws
+    command: ["./clob_ws"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
+      - CLOB_WS_URL=${CLOB_WS_URL:-wss://ws-subscriptions-clob.polymarket.com/ws/market}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+  # ---------------------------------------------------------------------------
+  # Reconciler - Drift correction and missed trade recovery
+  # ---------------------------------------------------------------------------
+  reconciler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-reconciler
+    command: ["./reconciler"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
+      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
+      - RECONCILE_INTERVAL_SECS=${RECONCILE_INTERVAL_SECS:-300}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading
+
+# -----------------------------------------------------------------------------
+# Networks
+# -----------------------------------------------------------------------------
+networks:
+  copytrading:
+    driver: bridge
+
+# -----------------------------------------------------------------------------
+# Volumes
+# -----------------------------------------------------------------------------
 volumes:
-  redis-data:
-
+  redis_data:
