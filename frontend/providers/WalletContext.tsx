@@ -7,9 +7,10 @@ export type WalletState = {
   safeAddress?: string;
   magicAvailable: boolean;
   isConnecting: boolean;
+  isRestoring: boolean;
   walletClient?: WalletClient;
   ethersSigner?: JsonRpcSigner;
-  connect: () => Promise<void>;
+  connect: (email?: string) => Promise<void>;
   disconnect: () => Promise<void>;
   refreshSafeAddress: () => Promise<void>;
 };

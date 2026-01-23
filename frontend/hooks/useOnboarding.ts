@@ -72,7 +72,8 @@ export default function useOnboarding() {
       setState((prev) => ({ ...prev, email, isLoading: true, error: undefined }));
 
       try {
-        await connect();
+        // Pass email to connect so it can logout if different email is already logged in
+        await connect(email);
         setState((prev) => ({ ...prev, currentStep: 2, isLoading: false }));
       } catch (err) {
         setState((prev) => ({

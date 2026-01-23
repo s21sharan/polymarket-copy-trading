@@ -12,7 +12,8 @@ export default function LeaderPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    loadLeaders();
+    // Load leaders in background - don't block navigation
+    loadLeaders().catch(console.error);
   }, []);
 
   const loadLeaders = async () => {

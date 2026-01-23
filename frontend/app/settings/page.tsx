@@ -26,17 +26,21 @@ export default function SettingsPage() {
       return;
     }
 
+    // Load data asynchronously without blocking render
     const storedRelationshipId = localStorage.getItem("relationshipId");
     if (storedRelationshipId) {
       setRelationshipId(storedRelationshipId);
-      loadRelationshipStatus(storedRelationshipId);
+      // Don't await - let it load in background
+      loadRelationshipStatus(storedRelationshipId).catch(console.error);
     }
 
-    loadLeaders();
+    // Load leaders in background
+    loadLeaders().catch(console.error);
   }, [safeAddress, router]);
 
   const loadRelationshipStatus = async (relId: string) => {
     try {
+      setIsLoading(true);
       const status = await getRelationshipStatus(relId);
       setIsActive(status.relationship.status === "ACTIVE");
       setAllocation(status.relationship.allocation_usdc);
@@ -45,11 +49,15 @@ export default function SettingsPage() {
       setDailyLossLimit(status.relationship.max_daily_loss_usdc);
     } catch (err) {
       console.error("Failed to load relationship status:", err);
+      setError(err instanceof Error ? err.message : "Failed to load relationship status");
+    } finally {
+      setIsLoading(false);
     }
   };
 
   const loadLeaders = async () => {
     try {
+      setIsLoading(true);
       const leadersList = await getLeaders();
       setLeaders(leadersList);
       if (leadersList.length > 0) {
@@ -57,6 +65,8 @@ export default function SettingsPage() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load traders");
+    } finally {
+      setIsLoading(false);
     }
   };
 

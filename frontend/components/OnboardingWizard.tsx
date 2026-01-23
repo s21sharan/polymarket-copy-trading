@@ -15,8 +15,9 @@ export default function OnboardingWizard() {
   // Auto-proceed to step 2 setup when wallet is connected
   useEffect(() => {
     if (state.currentStep === 1) {
-      // Reset flag when going back to step 1
+      // Reset flag and email input when going back to step 1
       hasTriggeredStep2.current = false;
+      setEmailInput("");
     }
 
     if (
@@ -85,13 +86,13 @@ export default function OnboardingWizard() {
             {(state.isLoading || isConnecting) && (
               <div className="loading-info">
                 <p className="muted">
-                  A Magic Link popup will open. Check your email and click the link to continue.
+                  We've sent a Magic Link to <strong>{emailInput}</strong>. Check your email and click the link to continue.
                 </p>
                 <p className="muted" style={{ fontSize: "12px", marginTop: "8px" }}>
-                  If no popup appears, check if it was blocked by your browser.
+                  The link will automatically log you in when you click it.
                 </p>
                 <p className="muted" style={{ fontSize: "12px", marginTop: "4px" }}>
-                  This usually takes 10-30 seconds.
+                  This page will update automatically once you've clicked the link.
                 </p>
               </div>
             )}

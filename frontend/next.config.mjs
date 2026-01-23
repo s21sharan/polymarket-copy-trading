@@ -32,6 +32,48 @@ const nextConfig = {
   eslint: {
     ignoreDuringBuilds: false,
   },
+  
+  // Webpack optimizations to reduce memory usage
+  webpack: (config, { isServer }) => {
+    // Reduce memory usage during compilation
+    config.optimization = {
+      ...config.optimization,
+      moduleIds: 'deterministic',
+      minimize: !isServer, // Only minimize client bundles
+    };
+    
+    // Split chunks more aggressively to reduce memory pressure
+    if (!isServer) {
+      config.optimization.splitChunks = {
+        chunks: 'all',
+        cacheGroups: {
+          default: false,
+          vendors: false,
+          // Separate large dependencies
+          polymarket: {
+            name: 'polymarket',
+            test: /[\\/]node_modules[\\/]@polymarket[\\/]/,
+            priority: 20,
+            reuseExistingChunk: true,
+          },
+          ethers: {
+            name: 'ethers',
+            test: /[\\/]node_modules[\\/]ethers[\\/]/,
+            priority: 15,
+            reuseExistingChunk: true,
+          },
+          viem: {
+            name: 'viem',
+            test: /[\\/]node_modules[\\/]viem[\\/]/,
+            priority: 15,
+            reuseExistingChunk: true,
+          },
+        },
+      };
+    }
+    
+    return config;
+  },
 };
 
 export default nextConfig;

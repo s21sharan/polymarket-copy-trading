@@ -3,8 +3,8 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "NODE_OPTIONS='--max-old-space-size=8192' next dev --turbo",
-    "build": "NODE_OPTIONS='--max-old-space-size=8192' next build",
+    "dev": "NODE_OPTIONS='--max-old-space-size=12288' next dev --turbo",
+    "build": "NODE_OPTIONS='--max-old-space-size=12288' next build",
     "start": "next start",
     "lint": "next lint"
   },

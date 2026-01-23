@@ -31,25 +31,127 @@ export default function useUserApiCredentials() {
       return credentials;
     }
 
-    console.log("resolveCredentials: Creating/deriving API credentials...");
+    // Ensure signer is ready by getting the address (with retry)
+    // Magic Link needs time to fully initialize the provider
+    let signerAddress: string | null = null;
+    
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        signerAddress = await ethersSigner.getAddress();
+        if (signerAddress) {
+          console.log(`resolveCredentials: Signer address retrieved (attempt ${attempt + 1})`);
+          break;
+        }
+      } catch (err) {
+        if (attempt < 4) {
+          console.log(`resolveCredentials: Signer not ready (attempt ${attempt + 1}/5), waiting...`);
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+      }
+    }
+    
+    if (!signerAddress) {
+      throw new Error("Signer not available after retries. Please ensure your wallet is fully connected.");
+    }
+
+    // Critical: Wait for Magic Link provider to be fully initialized
+    // This ensures the signer can actually sign when createApiKey is called
+    console.log("resolveCredentials: Waiting for Magic Link provider to be fully ready...");
+    await new Promise(resolve => setTimeout(resolve, 1500));
+
+    // Verify signer can actually sign before attempting API key operations
+    // This prevents timing issues where signer exists but can't sign yet
+    try {
+      const testMessage = "api-key-signature-test";
+      await Promise.race([
+        ethersSigner.signMessage(testMessage),
+        new Promise((_, reject) => 
+          setTimeout(() => reject(new Error("Sign test timeout")), 3000)
+        )
+      ]);
+      console.log("resolveCredentials: Signer verified - can sign messages");
+    } catch (signTestErr: any) {
+      console.warn("resolveCredentials: Signer test failed, waiting longer...", signTestErr.message);
+      // Wait a bit more if signer isn't ready
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+
+    console.log("resolveCredentials: Creating API credentials...");
     const tempClient = new ClobClient(CLOB_BASE_URL, CHAIN_ID, ethersSigner);
     let creds: UserApiCredentials;
 
-    try {
-      console.log("resolveCredentials: Attempting to derive API key...");
-      creds = (await tempClient.deriveApiKey()) as UserApiCredentials;
-      console.log("resolveCredentials: Successfully derived API key");
-    } catch (error: any) {
-      // deriveApiKey can fail if no key exists yet - that's expected for new users
-      const errorMessage = error?.response?.data?.error || error?.message || String(error);
-      console.log("resolveCredentials: Derive failed (this is normal for new users), attempting to create new API key...", errorMessage);
+    // Check if user has cached credentials - if yes, they might have an existing API key
+    // If no cached credentials, skip deriveApiKey entirely (new user) and create new key
+    const hasCachedCreds = typeof window !== "undefined" && window.localStorage.getItem(STORAGE_KEY);
+    
+    if (hasCachedCreds) {
+      // User has cached credentials, might have existing API key on Polymarket side
+      // Try to derive it first
+      try {
+        console.log("resolveCredentials: Attempting to derive existing API key...");
+        creds = (await tempClient.deriveApiKey()) as UserApiCredentials;
+        console.log("resolveCredentials: Successfully derived API key");
+      } catch (error: any) {
+        const errorMessage = error?.response?.data?.error || error?.message || String(error);
+        const isNoKeyError = 
+          errorMessage?.includes("Could not derive api key") ||
+          errorMessage?.includes("derive api key") ||
+          (error?.response?.status === 400 && errorMessage?.toLowerCase().includes("derive"));
+        
+        if (isNoKeyError) {
+          // Expected: cached creds are stale, create new key
+          console.log("resolveCredentials: Cached credentials are stale, creating new API key...");
+          if (typeof window !== "undefined") {
+            window.localStorage.removeItem(STORAGE_KEY);
+          }
+        } else {
+          // Unexpected error - might be a timing/signer issue, wait and retry once
+          console.warn("resolveCredentials: Unexpected error during derive, waiting and retrying once...", errorMessage);
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          
+          try {
+            console.log("resolveCredentials: Retrying deriveApiKey...");
+            creds = (await tempClient.deriveApiKey()) as UserApiCredentials;
+            console.log("resolveCredentials: Successfully derived API key on retry");
+          } catch (retryError: any) {
+            const retryErrorMessage = retryError?.response?.data?.error || retryError?.message || String(retryError);
+            const isRetryNoKeyError = 
+              retryErrorMessage?.includes("Could not derive api key") ||
+              retryErrorMessage?.includes("derive api key") ||
+              (retryError?.response?.status === 400 && retryErrorMessage?.toLowerCase().includes("derive"));
+            
+            if (isRetryNoKeyError) {
+              console.log("resolveCredentials: Retry confirmed no existing key, creating new one...");
+            } else {
+              console.warn("resolveCredentials: Retry also failed, will attempt to create new key...", retryErrorMessage);
+            }
+            // Fall through to createApiKey
+          }
+        }
+        
+        // If we don't have creds yet, create a new API key
+        if (!creds) {
+          try {
+            creds = (await tempClient.createApiKey()) as UserApiCredentials;
+            console.log("resolveCredentials: Successfully created new API key");
+          } catch (createError: any) {
+            const createErrorMessage = createError?.response?.data?.error || createError?.message || String(createError);
+            console.error("resolveCredentials: Failed to create API key:", createErrorMessage);
+            throw new Error(`Failed to create API credentials: ${createErrorMessage}`);
+          }
+        }
+      }
+    } else {
+      // New user - no cached credentials, skip deriveApiKey entirely
+      // This prevents the "Could not derive api key" error for new users
+      console.log("resolveCredentials: New user detected (no cached credentials), creating new API key...");
       try {
         creds = (await tempClient.createApiKey()) as UserApiCredentials;
-        console.log("resolveCredentials: Successfully created API key");
+        console.log("resolveCredentials: Successfully created new API key");
       } catch (createError: any) {
         const createErrorMessage = createError?.response?.data?.error || createError?.message || String(createError);
         console.error("resolveCredentials: Failed to create API key:", createErrorMessage);
-        throw new Error(`Failed to get API credentials: ${createErrorMessage}`);
+        throw new Error(`Failed to create API credentials: ${createErrorMessage}`);
       }
     }
 
