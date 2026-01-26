@@ -16,9 +16,16 @@ export default function SessionKeyManager({
   onSessionKeyCreated,
   onSessionKeyAuthorized,
 }: SessionKeyManagerProps) {
-  const { safeAddress } = useWallet();
-  const { authorizeSessionKey, checkAuthorization, isAuthorizing, error } =
-    useSessionKeyAuthorization();
+  const { safeAddress, eoaAddress } = useWallet();
+  const { 
+    authorizeSessionKey, 
+    checkAuthorization, 
+    enableModule,
+    getModuleAddress,
+    isAuthorizing, 
+    isEnablingModule,
+    error 
+  } = useSessionKeyAuthorization();
   const [sessionKey, setSessionKey] = useState<CreateSessionKeyResponse | undefined>(
     initialSessionKey
   );
@@ -77,6 +84,7 @@ export default function SessionKeyManager({
     }
   };
 
+
   const handleAuthorize = async () => {
     if (!sessionKey) {
       setAuthError("No session key to authorize");
@@ -110,8 +118,14 @@ export default function SessionKeyManager({
       await authorizeSessionKey(sessionKey.public_key, policyHash, expiryTimestamp);
       setIsAuthorized(true);
       onSessionKeyAuthorized?.();
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Failed to authorize session key");
+    } catch (err: any) {
+      // Check if it's a module not enabled error
+      if (err?.message === "MODULE_NOT_ENABLED" || (err?.message && err.message.includes("not enabled"))) {
+        // Don't set authError here - we'll show a special UI for this
+        setAuthError("MODULE_NOT_ENABLED");
+      } else {
+        setAuthError(err instanceof Error ? err.message : "Failed to authorize session key");
+      }
     }
   };
 
@@ -168,13 +182,142 @@ export default function SessionKeyManager({
           </div>
 
           {!isAuthorized && (
-            <button
-              className="button"
-              onClick={handleAuthorize}
-              disabled={isAuthorizing || isChecking}
-            >
-              {isAuthorizing ? "Authorizing..." : "Authorize on-chain"}
-            </button>
+            <div>
+              {authError === "MODULE_NOT_ENABLED" ? (
+                <div style={{ 
+                  padding: "20px", 
+                  background: "#fff3cd", 
+                  borderRadius: "8px", 
+                  marginBottom: "16px",
+                  border: "1px solid #ffc107",
+                  color: "#856404"
+                }}>
+                  <p style={{ margin: "0 0 16px 0", fontWeight: "bold", fontSize: "16px", color: "#856404" }}>
+                    ⚠️ Enable SessionKeyModule on Your Safe
+                  </p>
+                  <p style={{ margin: "0 0 16px 0", fontSize: "14px", lineHeight: "1.6", color: "#856404" }}>
+                    Before you can authorize session keys, you need to enable the SessionKeyModule on your Safe wallet. 
+                    We can do this automatically with one click!
+                  </p>
+
+                  {eoaAddress && (
+                    <div style={{ 
+                      marginBottom: "16px", 
+                      padding: "12px", 
+                      background: "#f8f9fa", 
+                      borderRadius: "6px",
+                      border: "1px solid #dee2e6"
+                    }}>
+                      <p style={{ margin: "0 0 8px 0", fontSize: "12px", fontWeight: "600", color: "#212529" }}>
+                        Your Wallet Address (connect this in Safe UI):
+                      </p>
+                      <code style={{ 
+                        fontSize: "11px", 
+                        wordBreak: "break-all",
+                        color: "#212529",
+                        fontFamily: "monospace"
+                      }}>
+                        {eoaAddress}
+                      </code>
+                    </div>
+                  )}
+                  <div style={{ marginBottom: "16px" }}>
+                    <label style={{ 
+                      display: "block", 
+                      marginBottom: "8px", 
+                      fontSize: "13px", 
+                      fontWeight: "600",
+                      color: "#856404"
+                    }}>
+                      Module Address:
+                    </label>
+                    <div style={{ 
+                      display: "flex", 
+                      gap: "8px",
+                      alignItems: "center"
+                    }}>
+                      <code style={{ 
+                        fontSize: "12px", 
+                        wordBreak: "break-all",
+                        padding: "8px 12px",
+                        background: "#fff",
+                        border: "1px solid #dee2e6",
+                        borderRadius: "4px",
+                        flex: "1",
+                        fontFamily: "monospace",
+                        color: "#212529"
+                      }}>
+                        {getModuleAddress() || "Not configured"}
+                      </code>
+                      <button
+                        onClick={() => {
+                          const address = getModuleAddress();
+                          if (address) {
+                            navigator.clipboard.writeText(address);
+                            alert("Module address copied to clipboard!");
+                          }
+                        }}
+                        style={{
+                          padding: "8px 12px",
+                          background: "#6c757d",
+                          color: "white",
+                          border: "none",
+                          borderRadius: "4px",
+                          cursor: "pointer",
+                          fontSize: "12px"
+                        }}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+                    <button
+                      className="button"
+                      onClick={async () => {
+                        try {
+                          await enableModule();
+                          // Module is now enabled, check auth status and try to authorize
+                          await checkAuthStatus();
+                          if (sessionKey) {
+                            await handleAuthorize();
+                          }
+                        } catch (err) {
+                          setAuthError(err instanceof Error ? err.message : "Failed to enable module");
+                        }
+                      }}
+                      disabled={isEnablingModule || isChecking}
+                      style={{ 
+                        flex: "1", 
+                        minWidth: "200px",
+                        background: "#007bff",
+                        color: "white",
+                        border: "none",
+                        fontSize: "16px",
+                        padding: "12px 24px"
+                      }}
+                    >
+                      {isEnablingModule ? "Enabling Module..." : "Enable Module Automatically"}
+                    </button>
+                  </div>
+                  <p style={{ margin: "12px 0 0 0", fontSize: "12px", color: "#856404", fontStyle: "italic" }}>
+                    This will send a transaction from your wallet to enable the module. You'll need to approve it in your Magic Link wallet.
+                  </p>
+                </div>
+              ) : (
+                <button
+                  className="button"
+                  onClick={handleAuthorize}
+                  disabled={isAuthorizing || isChecking}
+                >
+                  {isAuthorizing ? "Authorizing..." : "Authorize on-chain"}
+                </button>
+              )}
+              {authError && authError !== "MODULE_NOT_ENABLED" && (
+                <p className="error" style={{ marginTop: "12px" }}>{authError}</p>
+              )}
+            </div>
           )}
         </div>
       )}

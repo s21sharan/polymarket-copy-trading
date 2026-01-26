@@ -3,6 +3,18 @@ import { polygon } from "viem/chains";
 
 let magic: MagicBase | null = null;
 
+/**
+ * Polygon RPC URL for Magic Link provider.
+ * 
+ * Default: https://polygon-rpc.com (public RPC, low rate limits)
+ * 
+ * For higher rate limits, use a premium provider:
+ * - Alchemy: https://polygon-mainnet.g.alchemy.com/v2/YOUR_API_KEY
+ * - Infura: https://polygon-mainnet.infura.io/v3/YOUR_API_KEY
+ * - QuickNode: https://YOUR_ENDPOINT.polygon-mainnet.quiknode.pro/YOUR_API_KEY
+ * 
+ * Set NEXT_PUBLIC_POLYGON_RPC_URL in your .env.local file.
+ */
 export const POLYGON_RPC_URL =
   process.env.NEXT_PUBLIC_POLYGON_RPC_URL ?? "https://polygon-rpc.com";
 

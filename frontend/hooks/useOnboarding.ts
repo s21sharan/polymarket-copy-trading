@@ -24,12 +24,13 @@ export interface OnboardingState {
   dailyLossLimit: string;
   isLoading: boolean;
   error?: string;
+  moduleNotEnabled?: boolean;
 }
 
 export default function useOnboarding() {
   const { eoaAddress, safeAddress, connect, magicAvailable } = useWallet();
   const { initialize } = useTrading();
-  const { authorizeSessionKey } = useSessionKeyAuthorization();
+  const { authorizeSessionKey, checkModuleEnabled, enableModule: enableModuleFn, getModuleAddress } = useSessionKeyAuthorization();
 
   const [state, setState] = useState<OnboardingState>({
     currentStep: 1,
@@ -120,13 +121,27 @@ export default function useOnboarding() {
       setState((prev) => ({
         ...prev,
         error: "Please select a trader to follow",
+        moduleNotEnabled: false,
       }));
       return;
     }
 
-    setState((prev) => ({ ...prev, isLoading: true, error: undefined }));
+    setState((prev) => ({ ...prev, isLoading: true, error: undefined, moduleNotEnabled: false }));
 
     try {
+      // Check if module is enabled BEFORE trying to authorize
+      const isModuleEnabled = await checkModuleEnabled();
+      if (!isModuleEnabled) {
+        // Show UI to enable module (user will click button)
+        setState((prev) => ({
+          ...prev,
+          isLoading: false,
+          moduleNotEnabled: true,
+          error: undefined,
+        }));
+        return undefined;
+      }
+
       // Create session key
       const sessionKey = await createSessionKey({
         follower_wallet_address: safeAddress,
@@ -178,18 +193,30 @@ export default function useOnboarding() {
       // Store relationship ID for dashboard access
       localStorage.setItem("relationshipId", relationship.relationship_id);
 
-      setState((prev) => ({ ...prev, isLoading: false }));
+      setState((prev) => ({ ...prev, isLoading: false, moduleNotEnabled: false }));
 
       return relationship.relationship_id;
-    } catch (err) {
+    } catch (err: any) {
+      // Check if it's a module not enabled error
+      if (err?.message === "MODULE_NOT_ENABLED" || (err?.message && err.message.includes("not enabled"))) {
+        setState((prev) => ({
+          ...prev,
+          isLoading: false,
+          moduleNotEnabled: true,
+          error: undefined,
+        }));
+        return;
+      }
+      
       setState((prev) => ({
         ...prev,
         error: err instanceof Error ? err.message : "Failed to start trading",
         isLoading: false,
+        moduleNotEnabled: false,
       }));
       throw err;
     }
-  }, [safeAddress, state, authorizeSessionKey]);
+  }, [safeAddress, state, authorizeSessionKey, checkModuleEnabled]);
 
   const updateField = useCallback(
     (field: keyof OnboardingState, value: string) => {
@@ -198,11 +225,40 @@ export default function useOnboarding() {
     []
   );
 
+  const checkModuleStatus = useCallback(async () => {
+    if (!safeAddress) return false;
+    return await checkModuleEnabled();
+  }, [safeAddress, checkModuleEnabled]);
+
+  const enableModule = useCallback(async () => {
+    try {
+      await enableModuleFn();
+      // After enabling, check status and retry step 3 if needed
+      const isEnabled = await checkModuleEnabled();
+      if (isEnabled) {
+        // Module is now enabled, we can continue
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.error("Failed to enable module:", err);
+      throw err;
+    }
+  }, [enableModuleFn, checkModuleEnabled]);
+
+  const setStep = useCallback((step: OnboardingStep) => {
+    setState((prev) => ({ ...prev, currentStep: step, error: undefined }));
+  }, []);
+
   return {
     state,
     handleStep1,
     handleStep2,
     handleStep3,
     updateField,
+    checkModuleStatus,
+    enableModule,
+    getModuleAddress,
+    setStep,
   };
 }
