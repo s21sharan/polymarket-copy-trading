@@ -19,6 +19,7 @@
     "ethers6": "npm:ethers@^6.16.0",
     "magic-sdk": "^31.2.0",
     "next": "^16.1.4",
+    "qrcode.react": "^4.2.0",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "viem": "^2.39.2"
