@@ -1,7 +1,8 @@
 import { useCallback, useState, useRef } from "react";
 import { useWallet } from "../providers/WalletContext";
 import { Contract, utils } from "ethers";
-import { RelayClient } from "@polymarket/builder-relayer-client";
+import { RelayClient, OperationType, type SafeTransaction } from "@polymarket/builder-relayer-client";
+import { enableModuleOnSafe } from "../lib/safeEnableModule";
 import useRelayClient from "./useRelayClient";
 import useSafeDeployment from "./useSafeDeployment";
 
@@ -323,59 +324,47 @@ export default function useSessionKeyAuthorization() {
         }
       }
       
-      // Build and execute Safe transaction manually (bypassing Safe SDK compatibility issues)
-      // This approach works reliably with Magic Link's ethers signer
-      console.log("Attempting to enable module using manual Safe transaction...");
-      console.log("Safe address:", safeAddress);
-      console.log("Module address:", MODULE_ADDRESS);
-      console.log("Signer address:", await ethersSigner.getAddress());
-      
-      try {
-        // Encode the enableModule call
-        const safeInterface = new utils.Interface(SAFE_ABI);
-        const enableModuleData = safeInterface.encodeFunctionData("enableModule", [MODULE_ADDRESS]);
-        
-        // For 1-of-1 Safe, we can use execTransaction with a properly signed transaction
-        // However, execTransaction requires EIP-712 signatures which is complex
-        // Instead, let's try using the Safe's transaction service or a simpler approach
-        
-        // Actually, for Magic Link 1-of-1 Safes, we can try calling execTransaction
-        // with the signer's signature. But this requires building the EIP-712 signature.
-        
-        // Simpler approach: Use the Safe contract's execTransaction directly
-        // For 1-of-1, we might be able to use empty signatures if the signer is the owner
-        // But GS020 error suggests we need proper signatures
-        
-        // Since Safe SDK has compatibility issues, let's provide clear manual instructions
-        // and remove the Safe SDK dependency entirely
-        throw new Error(
-          `MANUAL_ENABLE_REQUIRED: Safe SDK has compatibility issues with ethers v5. ` +
-          `Please enable the module manually using one of these options:\n\n` +
-          `OPTION 1 - Safe Mobile App (Easiest):\n` +
-          `1. Download Safe mobile app (iOS/Android)\n` +
-          `2. Open app → Import existing Safe\n` +
-          `3. Enter Safe address: ${safeAddress}\n` +
-          `4. Go to Settings → Modules → Add Module\n` +
-          `5. Enter module address: ${MODULE_ADDRESS}\n` +
-          `6. Confirm transaction\n` +
-          `7. Return here and click "Check if Module is Enabled"\n\n` +
-          `OPTION 2 - Safe Web UI:\n` +
-          `1. Go to https://app.safe.global/${safeAddress}/settings/modules\n` +
-          `2. Connect with MetaMask or another wallet\n` +
-          `3. Click "Add Module"\n` +
-          `4. Enter: ${MODULE_ADDRESS}\n` +
-          `5. Confirm transaction\n\n` +
-          `Module address: ${MODULE_ADDRESS}`
-        );
-      } catch (manualErr: any) {
-        const manualErrorMsg = manualErr?.message || String(manualErr);
-        if (manualErrorMsg.includes("MANUAL_ENABLE_REQUIRED")) {
-          throw manualErr;
+      // Prefer Polymarket relayer (no MATIC required); fall back to direct tx (requires MATIC)
+      if (relayClient) {
+        try {
+          const safeInterface = new utils.Interface(SAFE_ABI);
+          const enableModuleData = safeInterface.encodeFunctionData("enableModule", [MODULE_ADDRESS]);
+          const tx: SafeTransaction = {
+            to: safeAddress,
+            operation: OperationType.Call,
+            data: enableModuleData,
+            value: "0",
+          };
+          console.log("Enabling module via Polymarket relayer (no MATIC required)...");
+          const response = await relayClient.execute([tx], "enable SessionKeyModule");
+          const result = await response.wait();
+          if (result) {
+            console.log("Module enabled via relayer:", result.transactionHash);
+            return;
+          }
+          console.warn("Relayer transaction did not reach mined state, falling back to direct tx");
+        } catch (relayErr: unknown) {
+          const relayMsg = relayErr instanceof Error ? relayErr.message : String(relayErr);
+          console.warn("Relayer enable module failed, falling back to direct tx:", relayMsg);
         }
-        // Re-throw other errors
-        throw manualErr;
       }
-      
+
+      // Fallback: enable via Safe Protocol Kit (user pays gas; requires MATIC in wallet)
+      const eip1193Provider = ethersSigner.provider?.provider as { request(args: { method: string; params?: unknown[] }): Promise<unknown> } | undefined;
+      if (!eip1193Provider || typeof eip1193Provider.request !== "function") {
+        throw new Error(
+          "Provider not available for enabling module. Please ensure your wallet is connected and try again."
+        );
+      }
+
+      console.log("Enabling module on Safe via Protocol Kit (requires MATIC for gas)...");
+      await enableModuleOnSafe({
+        eip1193Provider,
+        safeAddress,
+        moduleAddress: MODULE_ADDRESS,
+        chainId: 137, // Polygon mainnet
+      });
+
       // Skip verification to avoid another RPC call (rate limits)
       // If the transaction succeeded, the module should be enabled
       // User can verify manually if needed
@@ -516,6 +505,16 @@ export default function useSessionKeyAuthorization() {
         throw new Error(
           "Network connection error. The Magic RPC provider lost connection. " +
           "Please wait a moment and try again. If this persists, try refreshing the page."
+        );
+      }
+      if (
+        errorMessage.includes("INSUFFICIENT_FUNDS") ||
+        errorMessage.includes("insufficient funds") ||
+        errorMessage.includes("balance 0")
+      ) {
+        throw new Error(
+          "Your wallet has no MATIC to pay for gas. Enabling the module requires a small amount of MATIC (Polygon) in your connected wallet to submit the transaction. " +
+          "Please add MATIC to your wallet (e.g. bridge from another chain or buy on an exchange), then try again."
         );
       }
       throw new Error(`Failed to enable module: ${errorMessage}`);
