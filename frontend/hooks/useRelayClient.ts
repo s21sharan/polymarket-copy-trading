@@ -14,7 +14,7 @@ const getApiUrl = () => {
   // Fallback for SSR (shouldn't happen in this hook, but just in case)
   return process.env.NEXT_PUBLIC_API_URL 
     ? `${process.env.NEXT_PUBLIC_API_URL}/api/polymarket/sign`
-    : "http://localhost:3000/api/polymarket/sign";
+    : "http://localhost:30001/api/polymarket/sign";
 };
 
 export default function useRelayClient() {

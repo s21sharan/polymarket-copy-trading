@@ -1,4 +1,4 @@
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:30001';
 
 export interface SessionKeyPolicy {
   max_per_market_usdc: number;
@@ -57,8 +57,8 @@ async function apiRequest<T>(
         throw new Error(
           `API service is not running on ${API_BASE_URL}.\n\n` +
           `Please start the API service:\n` +
-          `  cd /Users/hmac/Workspace/polymarket-copy-trading\n` +
-          `  API_PORT=3001 cargo run -p api\n\n` +
+          `  cd /Users/sharans/Desktop/projects/copytrading-rust/polymarket-copy-trading\n` +
+          `  API_PORT=30001 cargo run -p api\n\n` +
           `Or check if it's running on a different port and update NEXT_PUBLIC_API_URL in frontend/.env.local`
         );
       }
