@@ -816,6 +816,163 @@ select {
   opacity: 0.5;
 }
 
+/* Fund wallet step styles (onboarding) */
+.fund-wallet-container {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 24px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+
+.fund-wallet-balance {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.fund-wallet-balance-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fund-wallet-balance-amount {
+  font-size: 32px;
+  font-weight: 700;
+  color: var(--text);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.fund-wallet-balance-currency {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.fund-wallet-refresh {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.fund-wallet-refresh:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fund-wallet-refresh:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fund-wallet-qr {
+  display: flex;
+  justify-content: center;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.fund-wallet-qr-placeholder {
+  width: 160px;
+  height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fund-wallet-address {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fund-wallet-address label {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.fund-wallet-address-box {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.fund-wallet-copy-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.fund-wallet-copy-btn:hover:not(:disabled) {
+  background: rgba(140, 242, 255, 0.05);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.fund-wallet-copy-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fund-wallet-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  background: rgba(140, 242, 255, 0.08);
+  border: 1px solid rgba(140, 242, 255, 0.2);
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.fund-wallet-info svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.fund-wallet-info strong {
+  color: var(--text);
+}
+
+.fund-wallet-actions {
+  margin-top: 24px;
+}
+
+.fund-wallet-actions .button {
+  width: 100%;
+}
+
 /* Deposit button in header */
 .deposit-btn {
   display: flex;
@@ -874,5 +1031,13 @@ select {
   .deposit-btn {
     padding: 8px 12px;
     font-size: 12px;
+  }
+
+  .fund-wallet-balance-amount {
+    font-size: 28px;
+  }
+
+  .fund-wallet-container {
+    padding: 20px;
   }
 }

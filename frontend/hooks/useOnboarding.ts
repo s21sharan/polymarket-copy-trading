@@ -11,7 +11,7 @@ import {
 } from "../lib/api";
 import useSessionKeyAuthorization from "./useSessionKeyAuthorization";
 
-export type OnboardingStep = 1 | 2 | 3;
+export type OnboardingStep = 1 | 2 | 3 | 4;
 
 export interface OnboardingState {
   currentStep: OnboardingStep;
@@ -103,9 +103,7 @@ export default function useOnboarding() {
       // This already does everything we need, so we don't need to duplicate the work
       await initialize();
 
-      // Load leaders for step 3
-      await loadLeaders();
-
+      // Move to step 3 (Fund Wallet)
       setState((prev) => ({ ...prev, currentStep: 3, isLoading: false }));
     } catch (err) {
       setState((prev) => ({
@@ -114,9 +112,17 @@ export default function useOnboarding() {
         isLoading: false,
       }));
     }
-  }, [eoaAddress, safeAddress, initialize, loadLeaders]);
+  }, [eoaAddress, safeAddress, initialize]);
 
+  // Step 3: Fund Wallet (can be skipped)
   const handleStep3 = useCallback(async () => {
+    // Load leaders for step 4
+    await loadLeaders();
+    setState((prev) => ({ ...prev, currentStep: 4 }));
+  }, [loadLeaders]);
+
+  // Step 4: Configure trading
+  const handleStep4 = useCallback(async () => {
     if (!safeAddress || !state.selectedLeaderId) {
       setState((prev) => ({
         ...prev,
@@ -207,7 +213,7 @@ export default function useOnboarding() {
         }));
         return;
       }
-      
+
       setState((prev) => ({
         ...prev,
         error: err instanceof Error ? err.message : "Failed to start trading",
@@ -216,7 +222,7 @@ export default function useOnboarding() {
       }));
       throw err;
     }
-  }, [safeAddress, state, authorizeSessionKey, checkModuleEnabled]);
+  }, [safeAddress, state.selectedLeaderId, state.maxPerTrade, state.maxTotalExposure, state.dailyLossLimit, state.allocation, authorizeSessionKey, checkModuleEnabled]);
 
   const updateField = useCallback(
     (field: keyof OnboardingState, value: string) => {
@@ -255,6 +261,7 @@ export default function useOnboarding() {
     handleStep1,
     handleStep2,
     handleStep3,
+    handleStep4,
     updateField,
     checkModuleStatus,
     enableModule,

@@ -1,16 +1,31 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import useOnboarding from "../hooks/useOnboarding";
+import useUsdcBalance from "../hooks/useUsdcBalance";
 import { useWallet } from "../providers/WalletContext";
 
 export default function OnboardingWizard() {
   const router = useRouter();
-  const { state, handleStep1, handleStep2, handleStep3, updateField, checkModuleStatus, getModuleAddress, enableModule, setStep } = useOnboarding();
+  const { state, handleStep1, handleStep2, handleStep3, handleStep4, updateField, checkModuleStatus, getModuleAddress, enableModule, setStep } = useOnboarding();
   const { eoaAddress, safeAddress, magicAvailable, isConnecting } = useWallet();
+  const { balance, isLoading: balanceLoading, refresh: refreshBalance } = useUsdcBalance(safeAddress);
   const [emailInput, setEmailInput] = useState("");
+  const [copied, setCopied] = useState(false);
   const hasTriggeredStep2 = useRef(false);
+
+  const copyAddress = useCallback(async () => {
+    if (!safeAddress) return;
+    try {
+      await navigator.clipboard.writeText(safeAddress);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error("Failed to copy address:", err);
+    }
+  }, [safeAddress]);
 
   // Auto-proceed to step 2 setup when wallet is connected
   useEffect(() => {
@@ -46,7 +61,7 @@ export default function OnboardingWizard() {
 
   const handleStartTrading = async () => {
     try {
-      const relationshipId = await handleStep3();
+      const relationshipId = await handleStep4();
       if (relationshipId) {
         router.push("/dashboard");
       }
@@ -66,10 +81,14 @@ export default function OnboardingWizard() {
         </div>
         <div className={`wizard-step ${state.currentStep >= 2 ? "active" : ""}`}>
           <span className="wizard-step-number">2</span>
-          <span className="wizard-step-label">Setup Account</span>
+          <span className="wizard-step-label">Setup</span>
         </div>
         <div className={`wizard-step ${state.currentStep >= 3 ? "active" : ""}`}>
           <span className="wizard-step-number">3</span>
+          <span className="wizard-step-label">Fund</span>
+        </div>
+        <div className={`wizard-step ${state.currentStep >= 4 ? "active" : ""}`}>
+          <span className="wizard-step-number">4</span>
           <span className="wizard-step-label">Configure</span>
         </div>
       </div>
@@ -179,6 +198,104 @@ export default function OnboardingWizard() {
         )}
 
         {state.currentStep === 3 && (
+          <div className="wizard-step-content">
+            <h2>Fund Your Wallet</h2>
+            <p className="muted">Deposit USDC to start trading</p>
+
+            <div className="fund-wallet-container">
+              <div className="fund-wallet-balance">
+                <span className="fund-wallet-balance-label">Current Balance</span>
+                <span className="fund-wallet-balance-amount">
+                  ${balanceLoading ? "..." : balance}
+                  <span className="fund-wallet-balance-currency">USDC</span>
+                </span>
+                <button
+                  className="fund-wallet-refresh"
+                  onClick={refreshBalance}
+                  disabled={balanceLoading}
+                >
+                  {balanceLoading ? "Refreshing..." : "Refresh"}
+                </button>
+              </div>
+
+              <div className="fund-wallet-qr">
+                {safeAddress ? (
+                  <QRCodeSVG
+                    value={safeAddress}
+                    size={160}
+                    level="M"
+                    bgColor="transparent"
+                    fgColor="#f5f7fb"
+                    imageSettings={{
+                      src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%238247E5'/%3E%3Cpath d='M12 7l4 5-4 5-4-5z' fill='white'/%3E%3C/svg%3E",
+                      height: 28,
+                      width: 28,
+                      excavate: true,
+                    }}
+                  />
+                ) : (
+                  <div className="fund-wallet-qr-placeholder">
+                    <p className="muted">Loading...</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="fund-wallet-address">
+                <label>Your deposit address (Polygon)</label>
+                <div className="fund-wallet-address-box">
+                  <span className="mono">{safeAddress || "Loading..."}</span>
+                </div>
+                <button
+                  className="fund-wallet-copy-btn"
+                  onClick={copyAddress}
+                  disabled={!safeAddress}
+                >
+                  {copied ? (
+                    <>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M20 6L9 17l-5-5" />
+                      </svg>
+                      Copied!
+                    </>
+                  ) : (
+                    <>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <rect x="9" y="9" width="13" height="13" rx="2" />
+                        <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                      </svg>
+                      Copy Address
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="fund-wallet-info">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 16v-4M12 8h.01" />
+                </svg>
+                <span>Send <strong>USDC</strong> on <strong>Polygon</strong> network only. You can deposit from MetaMask, Coinbase, or any Polygon-compatible wallet.</span>
+              </div>
+            </div>
+
+            <div className="fund-wallet-actions">
+              <button
+                className="button"
+                onClick={handleStep3}
+                disabled={state.isLoading}
+              >
+                {parseFloat(balance) > 0 ? "Continue" : "Continue Without Funding"}
+              </button>
+              {parseFloat(balance) === 0 && (
+                <p className="muted" style={{ fontSize: "12px", marginTop: "8px", textAlign: "center" }}>
+                  You can fund your wallet later from the dashboard
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {state.currentStep === 4 && (
           <div className="wizard-step-content">
             <h2>Configure Your Trading</h2>
             <p className="muted">Set your risk limits and choose a trader to follow</p>
@@ -397,8 +514,8 @@ export default function OnboardingWizard() {
                     onClick={async () => {
                       try {
                         await enableModule();
-                        // Module is now enabled, retry step 3
-                        await handleStep3();
+                        // Module is now enabled, retry step 4
+                        await handleStep4();
                       } catch (err) {
                         // Error will be shown in state.error
                         console.error("Failed to enable module:", err);
@@ -424,14 +541,10 @@ export default function OnboardingWizard() {
                         try {
                           const isEnabled = await checkModuleStatus();
                           if (isEnabled) {
-                            // Module is enabled, clear error and retry step 3
-                            setState(prev => ({ ...prev, error: undefined, moduleNotEnabled: false }));
-                            await handleStep3();
+                            // Module is enabled, clear error and retry step 4
+                            await handleStep4();
                           } else {
-                            setState(prev => ({ 
-                              ...prev, 
-                              error: "Module is still not enabled. Please enable it in Safe UI first, then check again." 
-                            }));
+                            alert("Module is still not enabled. Please enable it in Safe UI first, then check again.");
                           }
                         } catch (err) {
                           console.error("Failed to check module status:", err);
