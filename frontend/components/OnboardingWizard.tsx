@@ -4,14 +4,18 @@ import { useRouter } from "next/navigation";
 import { useState, useEffect, useRef } from "react";
 import useOnboarding from "../hooks/useOnboarding";
 import { useWallet } from "../providers/WalletContext";
+import useUsdcBalance from "../hooks/useUsdcBalance";
+import { QRCodeSVG } from "qrcode.react";
 
 export default function OnboardingWizard() {
   const router = useRouter();
-  const { state, handleStep1, handleStep2, updateField, checkModuleStatus, getModuleAddress, enableModule, setStep, clearModuleBlock } = useOnboarding();
+  const { state, handleStep1, handleStep2, handleStep3, handleStep4, updateField, checkModuleStatus, getModuleAddress, enableModule, setStep, clearModuleBlock } = useOnboarding();
   const { eoaAddress, safeAddress, magicAvailable, isConnecting } = useWallet();
+  const { balance, isLoading: balanceLoading, refresh } = useUsdcBalance(safeAddress);
   const [emailInput, setEmailInput] = useState("");
+  const [copied, setCopied] = useState(false);
   const hasTriggeredStep2 = useRef(false);
-  const hasCheckedStep3Module = useRef(false);
+  const hasCheckedStep4Module = useRef(false);
 
   // Auto-proceed to step 2 setup when wallet is connected
   useEffect(() => {
@@ -45,15 +49,15 @@ export default function OnboardingWizard() {
     await handleStep1(emailInput);
   };
 
-  // When entering step 3, if module is already enabled, go straight to dashboard
+  // When entering step 4, if module is already enabled, go straight to dashboard
   useEffect(() => {
-    if (state.currentStep !== 3) {
-      hasCheckedStep3Module.current = false;
+    if (state.currentStep !== 4) {
+      hasCheckedStep4Module.current = false;
       return;
     }
     if (!safeAddress) return;
-    if (hasCheckedStep3Module.current) return;
-    hasCheckedStep3Module.current = true;
+    if (hasCheckedStep4Module.current) return;
+    hasCheckedStep4Module.current = true;
     let cancelled = false;
     (async () => {
       try {
@@ -63,13 +67,24 @@ export default function OnboardingWizard() {
           router.push("/dashboard");
         }
       } catch {
-        // Keep showing step 3
+        // Keep showing step 4
       } finally {
-        if (!cancelled) hasCheckedStep3Module.current = false;
+        if (!cancelled) hasCheckedStep4Module.current = false;
       }
     })();
     return () => { cancelled = true; };
   }, [state.currentStep, safeAddress, checkModuleStatus, clearModuleBlock, router]);
+
+  const copyAddress = async () => {
+    if (!safeAddress) return;
+    try {
+      await navigator.clipboard.writeText(safeAddress);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error("Failed to copy address:", err);
+    }
+  };
 
   return (
     <div className="wizard">
@@ -84,6 +99,10 @@ export default function OnboardingWizard() {
         </div>
         <div className={`wizard-step ${state.currentStep >= 3 ? "active" : ""}`}>
           <span className="wizard-step-number">3</span>
+          <span className="wizard-step-label">Fund Account</span>
+        </div>
+        <div className={`wizard-step ${state.currentStep >= 4 ? "active" : ""}`}>
+          <span className="wizard-step-number">4</span>
           <span className="wizard-step-label">Configure</span>
         </div>
       </div>
@@ -194,8 +213,139 @@ export default function OnboardingWizard() {
 
         {state.currentStep === 3 && (
           <div className="wizard-step-content">
+            <h2>Fund Your Account</h2>
+            <p className="muted">Deposit USDC to your Safe wallet to start trading</p>
+            
+            <div className="fund-wallet-container">
+              <div className="fund-wallet-balance">
+                <span className="fund-wallet-balance-label">Current Balance</span>
+                <div className="fund-wallet-balance-amount">
+                  {balanceLoading ? "..." : `$${balance}`}
+                  <span className="fund-wallet-balance-currency">USDC</span>
+                </div>
+              </div>
+
+              <div className="deposit-selectors">
+                <div className="deposit-selector">
+                  <label>Supported token</label>
+                  <div className="deposit-select">
+                    <span className="deposit-select-icon">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                        <circle cx="12" cy="12" r="10" fill="#2775CA" />
+                        <path d="M12 6v12M8 10h8M8 14h8" stroke="white" strokeWidth="1.5" />
+                      </svg>
+                    </span>
+                    <span>USDC</span>
+                  </div>
+                </div>
+                <div className="deposit-selector">
+                  <label>Supported chain</label>
+                  <div className="deposit-select">
+                    <span className="deposit-select-icon">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                        <circle cx="12" cy="12" r="10" fill="#8247E5" />
+                        <path d="M12 7l4 5-4 5-4-5z" fill="white" />
+                      </svg>
+                    </span>
+                    <span>Polygon</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="deposit-qr-container">
+                {safeAddress ? (
+                  <QRCodeSVG
+                    value={safeAddress}
+                    size={180}
+                    level="M"
+                    bgColor="transparent"
+                    fgColor="#f5f7fb"
+                    imageSettings={{
+                      src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%238247E5'/%3E%3Cpath d='M12 7l4 5-4 5-4-5z' fill='white'/%3E%3C/svg%3E",
+                      height: 32,
+                      width: 32,
+                      excavate: true,
+                    }}
+                  />
+                ) : (
+                  <div className="deposit-qr-placeholder">
+                    <p className="muted">No wallet connected</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="deposit-address-section">
+                <div className="deposit-address-header">
+                  <span>Your deposit address</span>
+                  <button className="deposit-info-btn" title="Send USDC on Polygon to this address">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 16v-4M12 8h.01" />
+                    </svg>
+                  </button>
+                </div>
+                <div className="deposit-address-box">
+                  <span className="deposit-address mono">
+                    {safeAddress || "Not connected"}
+                  </span>
+                  <button
+                    className="deposit-copy-btn"
+                    onClick={copyAddress}
+                    disabled={!safeAddress}
+                  >
+                    {copied ? (
+                      <>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M20 6L9 17l-5-5" />
+                        </svg>
+                        Copied!
+                      </>
+                    ) : (
+                      <>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <rect x="9" y="9" width="13" height="13" rx="2" />
+                          <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                        </svg>
+                        Copy address
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="fund-wallet-info">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 16v-4M12 8h.01" />
+                </svg>
+                <span>Send only <strong>USDC</strong> on <strong>Polygon</strong> network to this address</span>
+              </div>
+
+              <div className="fund-wallet-actions">
+                <button
+                  className="button"
+                  onClick={refresh}
+                  disabled={balanceLoading}
+                  style={{ marginBottom: "12px" }}
+                >
+                  {balanceLoading ? "Refreshing..." : "Refresh Balance"}
+                </button>
+                <button
+                  className="button"
+                  onClick={handleStep3}
+                  disabled={balanceLoading}
+                >
+                  Continue
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {state.currentStep === 4 && (
+          <div className="wizard-step-content">
             <h2>Enable SessionKeyModule</h2>
-            <p className="muted">Enable the module on your Safe wallet, then you’ll go to the dashboard</p>
+            <p className="muted">Enable the module on your Safe wallet, then you'll go to the dashboard</p>
             
             {(state.moduleNotEnabled !== false) ? (
               <div style={{ 
@@ -413,7 +563,16 @@ export default function OnboardingWizard() {
                         const enabled = await enableModule();
                         if (enabled) {
                           clearModuleBlock();
-                          router.push("/dashboard");
+                          // Module is enabled, now proceed with step 4 (configure relationship)
+                          try {
+                            const relationshipId = await handleStep4();
+                            if (relationshipId) {
+                              router.push("/dashboard");
+                            }
+                          } catch (err) {
+                            // Error will be shown in state.error
+                            console.error("Failed to configure relationship:", err);
+                          }
                         }
                       } catch (err) {
                         // Error will be shown in state.error
@@ -441,7 +600,16 @@ export default function OnboardingWizard() {
                           const isEnabled = await checkModuleStatus();
                           if (isEnabled) {
                             clearModuleBlock();
-                            router.push("/dashboard");
+                            // Module is enabled, now proceed with step 4 (configure relationship)
+                            try {
+                              const relationshipId = await handleStep4();
+                              if (relationshipId) {
+                                router.push("/dashboard");
+                              }
+                            } catch (err) {
+                              // Error will be shown in state.error
+                              console.error("Failed to configure relationship:", err);
+                            }
                           } else {
                             updateField("error", "Module is still not enabled. Please enable it in Safe UI first, then check again.");
                           }
@@ -472,7 +640,36 @@ export default function OnboardingWizard() {
                     : "This will send a transaction from your wallet to enable the module. You'll need to approve it in your Magic Link wallet."}
                 </p>
               </div>
-            ) : null}
+            ) : (
+              <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+                <button
+                  className="button"
+                  onClick={async () => {
+                    try {
+                      const relationshipId = await handleStep4();
+                      if (relationshipId) {
+                        router.push("/dashboard");
+                      }
+                    } catch (err) {
+                      // Error will be shown in state.error
+                      console.error("Failed to configure relationship:", err);
+                    }
+                  }}
+                  disabled={state.isLoading}
+                  style={{ 
+                    flex: "1", 
+                    minWidth: "200px",
+                    background: "#28a745",
+                    color: "white",
+                    border: "none",
+                    fontSize: "16px",
+                    padding: "12px 24px"
+                  }}
+                >
+                  {state.isLoading ? "Configuring..." : "Continue to Configure"}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>

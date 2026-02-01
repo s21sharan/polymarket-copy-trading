@@ -31,6 +31,19 @@ export default function useUserApiCredentials() {
       return credentials;
     }
 
+    // Guard: Don't create API keys if signer isn't ready
+    // This prevents errors during onboarding when wallet isn't fully initialized
+    try {
+      const address = await ethersSigner.getAddress();
+      if (!address) {
+        console.warn("resolveCredentials: Signer address not available, skipping API key creation");
+        return null;
+      }
+    } catch (err) {
+      console.warn("resolveCredentials: Signer not ready, skipping API key creation", err);
+      return null;
+    }
+
     // Ensure signer is ready by getting the address (with retry)
     // Magic Link needs time to fully initialize the provider
     let signerAddress: string | null = null;
@@ -150,6 +163,14 @@ export default function useUserApiCredentials() {
         console.log("resolveCredentials: Successfully created new API key");
       } catch (createError: any) {
         const createErrorMessage = createError?.response?.data?.error || createError?.message || String(createError);
+        // Check if this is a "Could not create api key" error - this can happen during onboarding
+        // when the wallet isn't fully ready yet. Don't throw in this case, just log and return null.
+        if (createErrorMessage?.includes("Could not create api key") || 
+            createErrorMessage?.includes("Could not create") ||
+            (createError?.response?.status === 400 && createErrorMessage?.toLowerCase().includes("create"))) {
+          console.warn("resolveCredentials: API key creation failed (wallet may not be ready), returning null:", createErrorMessage);
+          return null;
+        }
         console.error("resolveCredentials: Failed to create API key:", createErrorMessage);
         throw new Error(`Failed to create API credentials: ${createErrorMessage}`);
       }

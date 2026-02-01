@@ -11,7 +11,7 @@ import {
 } from "../lib/api";
 import useSessionKeyAuthorization from "./useSessionKeyAuthorization";
 
-export type OnboardingStep = 1 | 2 | 3;
+export type OnboardingStep = 1 | 2 | 3 | 4;
 
 export interface OnboardingState {
   currentStep: OnboardingStep;
@@ -103,7 +103,7 @@ export default function useOnboarding() {
       // This already does everything we need, so we don't need to duplicate the work
       await initialize();
 
-      // Load leaders for step 3
+      // Load leaders for step 4
       await loadLeaders();
 
       setState((prev) => ({ ...prev, currentStep: 3, isLoading: false }));
@@ -116,7 +116,12 @@ export default function useOnboarding() {
     }
   }, [eoaAddress, safeAddress, initialize, loadLeaders]);
 
-  const handleStep3 = useCallback(async (skipModuleCheck = false) => {
+  const handleStep3 = useCallback(async () => {
+    // Fund account step - just proceed to next step
+    setState((prev) => ({ ...prev, currentStep: 4, error: undefined }));
+  }, []);
+
+  const handleStep4 = useCallback(async (skipModuleCheck = false) => {
     if (!safeAddress || !state.selectedLeaderId) {
       setState((prev) => ({
         ...prev,
@@ -264,6 +269,7 @@ export default function useOnboarding() {
     handleStep1,
     handleStep2,
     handleStep3,
+    handleStep4,
     updateField,
     checkModuleStatus,
     enableModule,
