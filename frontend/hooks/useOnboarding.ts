@@ -116,7 +116,7 @@ export default function useOnboarding() {
     }
   }, [eoaAddress, safeAddress, initialize, loadLeaders]);
 
-  const handleStep3 = useCallback(async () => {
+  const handleStep3 = useCallback(async (skipModuleCheck = false) => {
     if (!safeAddress || !state.selectedLeaderId) {
       setState((prev) => ({
         ...prev,
@@ -129,17 +129,24 @@ export default function useOnboarding() {
     setState((prev) => ({ ...prev, isLoading: true, error: undefined, moduleNotEnabled: false }));
 
     try {
-      // Check if module is enabled BEFORE trying to authorize
-      const isModuleEnabled = await checkModuleEnabled();
-      if (!isModuleEnabled) {
-        // Show UI to enable module (user will click button)
-        setState((prev) => ({
-          ...prev,
-          isLoading: false,
-          moduleNotEnabled: true,
-          error: undefined,
-        }));
-        return undefined;
+      if (!skipModuleCheck) {
+        let isModuleEnabled = await checkModuleEnabled();
+        if (!isModuleEnabled) {
+          for (let i = 0; i < 3; i++) {
+            await new Promise((r) => setTimeout(r, 2000));
+            isModuleEnabled = await checkModuleEnabled();
+            if (isModuleEnabled) break;
+          }
+        }
+        if (!isModuleEnabled) {
+          setState((prev) => ({
+            ...prev,
+            isLoading: false,
+            moduleNotEnabled: true,
+            error: undefined,
+          }));
+          return undefined;
+        }
       }
 
       // Create session key
@@ -216,7 +223,7 @@ export default function useOnboarding() {
       }));
       throw err;
     }
-  }, [safeAddress, state, authorizeSessionKey, checkModuleEnabled]);
+  }, [safeAddress, state.selectedLeaderId, state.maxPerTrade, state.maxTotalExposure, state.dailyLossLimit, state.allocation, authorizeSessionKey, checkModuleEnabled]);
 
   const updateField = useCallback(
     (field: keyof OnboardingState, value: string) => {
@@ -231,23 +238,25 @@ export default function useOnboarding() {
   }, [safeAddress, checkModuleEnabled]);
 
   const enableModule = useCallback(async () => {
+    setState((prev) => ({ ...prev, isLoading: true, error: undefined }));
     try {
       await enableModuleFn();
-      // After enabling, check status and retry step 3 if needed
-      const isEnabled = await checkModuleEnabled();
-      if (isEnabled) {
-        // Module is now enabled, we can continue
-        return true;
-      }
-      return false;
+      // No throw = either we just enabled or it was already enabled; clear block and continue
+      setState((prev) => ({ ...prev, moduleNotEnabled: false, error: undefined, isLoading: false }));
+      return true;
     } catch (err) {
+      setState((prev) => ({ ...prev, isLoading: false }));
       console.error("Failed to enable module:", err);
       throw err;
     }
-  }, [enableModuleFn, checkModuleEnabled]);
+  }, [enableModuleFn]);
 
   const setStep = useCallback((step: OnboardingStep) => {
     setState((prev) => ({ ...prev, currentStep: step, error: undefined }));
+  }, []);
+
+  const clearModuleBlock = useCallback(() => {
+    setState((prev) => ({ ...prev, moduleNotEnabled: false, error: undefined }));
   }, []);
 
   return {
@@ -260,5 +269,6 @@ export default function useOnboarding() {
     enableModule,
     getModuleAddress,
     setStep,
+    clearModuleBlock,
   };
 }

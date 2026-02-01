@@ -112,6 +112,7 @@ desired_delta[i] = target_position[i] - current_follower_position[i]
 - Latency target: observed delta → submitted order < 1.5s p95
 - Idempotency key for leader deltas: `{tx_hash}:{log_index}`
 - Orders use FAK (Fill-and-Kill) with 1500ms expiry
+- **Frontend – SessionKeyModule:** The SessionKeyModule is enabled automatically on users’ Safe wallets via Safe Protocol Kit (ethers v6) in `frontend/lib/safeEnableModule.ts`. The rest of the frontend (CLOB, Magic signer, builder-relayer-client) uses ethers v5; ethers v6 is only loaded when the user enables the module (dynamic import).
 
 ## 2026-01-05 – Compact Session
 

@@ -7,10 +7,11 @@ import { useWallet } from "../providers/WalletContext";
 
 export default function OnboardingWizard() {
   const router = useRouter();
-  const { state, handleStep1, handleStep2, handleStep3, updateField, checkModuleStatus, getModuleAddress, enableModule, setStep } = useOnboarding();
+  const { state, handleStep1, handleStep2, updateField, checkModuleStatus, getModuleAddress, enableModule, setStep, clearModuleBlock } = useOnboarding();
   const { eoaAddress, safeAddress, magicAvailable, isConnecting } = useWallet();
   const [emailInput, setEmailInput] = useState("");
   const hasTriggeredStep2 = useRef(false);
+  const hasCheckedStep3Module = useRef(false);
 
   // Auto-proceed to step 2 setup when wallet is connected
   useEffect(() => {
@@ -44,18 +45,31 @@ export default function OnboardingWizard() {
     await handleStep1(emailInput);
   };
 
-  const handleStartTrading = async () => {
-    try {
-      const relationshipId = await handleStep3();
-      if (relationshipId) {
-        router.push("/dashboard");
-      }
-      // If relationshipId is undefined, it might be because module is not enabled
-      // The UI will show the module enablement instructions
-    } catch (err) {
-      // Error is handled in state
+  // When entering step 3, if module is already enabled, go straight to dashboard
+  useEffect(() => {
+    if (state.currentStep !== 3) {
+      hasCheckedStep3Module.current = false;
+      return;
     }
-  };
+    if (!safeAddress) return;
+    if (hasCheckedStep3Module.current) return;
+    hasCheckedStep3Module.current = true;
+    let cancelled = false;
+    (async () => {
+      try {
+        const isEnabled = await checkModuleStatus();
+        if (!cancelled && isEnabled) {
+          clearModuleBlock();
+          router.push("/dashboard");
+        }
+      } catch {
+        // Keep showing step 3
+      } finally {
+        if (!cancelled) hasCheckedStep3Module.current = false;
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [state.currentStep, safeAddress, checkModuleStatus, clearModuleBlock, router]);
 
   return (
     <div className="wizard">
@@ -180,10 +194,10 @@ export default function OnboardingWizard() {
 
         {state.currentStep === 3 && (
           <div className="wizard-step-content">
-            <h2>Configure Your Trading</h2>
-            <p className="muted">Set your risk limits and choose a trader to follow</p>
+            <h2>Enable SessionKeyModule</h2>
+            <p className="muted">Enable the module on your Safe wallet, then you’ll go to the dashboard</p>
             
-            {state.moduleNotEnabled ? (
+            {(state.moduleNotEnabled !== false) ? (
               <div style={{ 
                 padding: "20px", 
                 background: "#fff3cd", 
@@ -396,9 +410,11 @@ export default function OnboardingWizard() {
                     className="button"
                     onClick={async () => {
                       try {
-                        await enableModule();
-                        // Module is now enabled, retry step 3
-                        await handleStep3();
+                        const enabled = await enableModule();
+                        if (enabled) {
+                          clearModuleBlock();
+                          router.push("/dashboard");
+                        }
                       } catch (err) {
                         // Error will be shown in state.error
                         console.error("Failed to enable module:", err);
@@ -424,14 +440,10 @@ export default function OnboardingWizard() {
                         try {
                           const isEnabled = await checkModuleStatus();
                           if (isEnabled) {
-                            // Module is enabled, clear error and retry step 3
-                            setState(prev => ({ ...prev, error: undefined, moduleNotEnabled: false }));
-                            await handleStep3();
+                            clearModuleBlock();
+                            router.push("/dashboard");
                           } else {
-                            setState(prev => ({ 
-                              ...prev, 
-                              error: "Module is still not enabled. Please enable it in Safe UI first, then check again." 
-                            }));
+                            updateField("error", "Module is still not enabled. Please enable it in Safe UI first, then check again.");
                           }
                         } catch (err) {
                           console.error("Failed to check module status:", err);
@@ -456,91 +468,11 @@ export default function OnboardingWizard() {
                   {state.error?.includes("PROGRAMMATIC_ENABLE_FAILED") || state.error?.includes("MANUAL_ENABLE_REQUIRED") || state.error?.includes("GS031") || state.error?.includes("Safe UI") || state.error?.includes("app.safe.global")
                     ? state.error?.includes("PROGRAMMATIC_ENABLE_FAILED") && state.error?.includes("npm install")
                       ? "Safe SDK packages need to be installed. Run 'npm install' in the frontend directory, then try again."
-                      : "After enabling the module, click 'Check if Module is Enabled' to continue."
+                      : "After enabling the module, click 'Check if Module is Enabled' to go to the dashboard."
                     : "This will send a transaction from your wallet to enable the module. You'll need to approve it in your Magic Link wallet."}
                 </p>
               </div>
-            ) : (
-              <>
-                {state.error && <p className="error">{state.error}</p>}
-
-                <div className="field">
-              <label htmlFor="leader">Choose a trader to follow</label>
-              <select
-                id="leader"
-                value={state.selectedLeaderId}
-                onChange={(e) => updateField("selectedLeaderId", e.target.value)}
-                disabled={state.isLoading || state.leaders.length === 0}
-              >
-                {state.leaders.length === 0 ? (
-                  <option value="">Loading traders...</option>
-                ) : (
-                  state.leaders.map((leader) => (
-                    <option key={leader.id} value={leader.id}>
-                      {leader.display_name || leader.leader_proxy_addr}
-                    </option>
-                  ))
-                )}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="allocation">How much to allocate? (USDC)</label>
-              <input
-                id="allocation"
-                type="number"
-                value={state.allocation}
-                onChange={(e) => updateField("allocation", e.target.value)}
-                placeholder="250"
-                disabled={state.isLoading}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="maxPerTrade">Max per trade (USDC)</label>
-              <input
-                id="maxPerTrade"
-                type="number"
-                value={state.maxPerTrade}
-                onChange={(e) => updateField("maxPerTrade", e.target.value)}
-                placeholder="100"
-                disabled={state.isLoading}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="maxTotalExposure">Max total exposure (USDC)</label>
-              <input
-                id="maxTotalExposure"
-                type="number"
-                value={state.maxTotalExposure}
-                onChange={(e) => updateField("maxTotalExposure", e.target.value)}
-                placeholder="1000"
-                disabled={state.isLoading}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="dailyLossLimit">Daily loss limit (USDC)</label>
-              <input
-                id="dailyLossLimit"
-                type="number"
-                value={state.dailyLossLimit}
-                onChange={(e) => updateField("dailyLossLimit", e.target.value)}
-                placeholder="50"
-                disabled={state.isLoading}
-              />
-            </div>
-
-                <button
-                  className="button"
-                  onClick={handleStartTrading}
-                  disabled={state.isLoading || !state.selectedLeaderId}
-                >
-                  {state.isLoading ? "Starting..." : "Start Trading"}
-                </button>
-              </>
-            )}
+            ) : null}
           </div>
         )}
       </div>
