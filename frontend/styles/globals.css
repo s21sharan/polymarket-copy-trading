@@ -577,6 +577,266 @@ select {
   font-size: 11px;
 }
 
+/* Modal styles */
+.modal-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 24px;
+}
+
+.modal-content {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  width: 100%;
+  max-width: 420px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 20px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-title {
+  text-align: center;
+  flex: 1;
+}
+
+.modal-title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.modal-subtitle {
+  font-size: 13px;
+  color: var(--accent);
+}
+
+.modal-back,
+.modal-close {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 8px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-back:hover,
+.modal-close:hover {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+/* Deposit modal specific styles */
+.deposit-modal {
+  padding-bottom: 20px;
+}
+
+.deposit-selectors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 20px;
+}
+
+.deposit-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deposit-selector label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.deposit-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.deposit-select-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deposit-qr-container {
+  display: flex;
+  justify-content: center;
+  padding: 20px;
+  margin: 0 20px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-strong);
+}
+
+.deposit-qr-placeholder {
+  width: 180px;
+  height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.deposit-address-section {
+  padding: 20px;
+}
+
+.deposit-address-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.deposit-info-btn {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+}
+
+.deposit-address-box {
+  background: var(--surface-strong);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.deposit-address {
+  display: block;
+  padding: 14px 16px;
+  font-size: 13px;
+  color: var(--text);
+  word-break: break-all;
+  border-bottom: 1px solid var(--border);
+}
+
+.deposit-copy-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+
+.deposit-copy-btn:hover:not(:disabled) {
+  background: rgba(140, 242, 255, 0.05);
+  color: var(--accent);
+}
+
+.deposit-copy-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.deposit-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 20px 16px;
+  padding: 12px 14px;
+  background: rgba(140, 242, 255, 0.08);
+  border: 1px solid rgba(140, 242, 255, 0.2);
+  border-radius: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.deposit-info svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.deposit-info strong {
+  color: var(--text);
+}
+
+.deposit-refresh-btn {
+  display: block;
+  width: calc(100% - 40px);
+  margin: 0 20px;
+  padding: 12px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.deposit-refresh-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.deposit-refresh-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* Deposit button in header */
+.deposit-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: rgba(140, 242, 255, 0.1);
+  border: 1px solid rgba(140, 242, 255, 0.3);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.deposit-btn:hover {
+  background: rgba(140, 242, 255, 0.15);
+  border-color: var(--accent);
+}
+
 /* Responsive */
 @media (max-width: 768px) {
   .hero-title {
@@ -597,5 +857,22 @@ select {
 
   .dashboard-grid {
     grid-template-columns: 1fr;
+  }
+
+  .modal-backdrop {
+    padding: 16px;
+  }
+
+  .modal-content {
+    max-width: 100%;
+  }
+
+  .deposit-selectors {
+    grid-template-columns: 1fr;
+  }
+
+  .deposit-btn {
+    padding: 8px 12px;
+    font-size: 12px;
   }
 }

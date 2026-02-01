@@ -8,6 +8,7 @@ import PortfolioSummary from "../../components/PortfolioSummary";
 import PositionsList from "../../components/PositionsList";
 import OrderHistory from "../../components/OrderHistory";
 import CopyTradingStatus from "../../components/CopyTradingStatus";
+import DepositModal from "../../components/DepositModal";
 import { getRelationshipStatus } from "../../lib/api";
 
 export default function DashboardPage() {
@@ -17,6 +18,7 @@ export default function DashboardPage() {
   const [relationshipId, setRelationshipId] = useState<string>();
   const [hasRelationship, setHasRelationship] = useState<boolean | null>(null);
   const [isChecking, setIsChecking] = useState(true);
+  const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
   const hasRedirectedRef = useRef(false);
 
   useEffect(() => {
@@ -137,7 +139,18 @@ export default function DashboardPage() {
         <div className="brand">
           <h1>Dashboard</h1>
         </div>
-        <TopNav />
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          <button
+            className="deposit-btn"
+            onClick={() => setIsDepositModalOpen(true)}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            Deposit
+          </button>
+          <TopNav />
+        </div>
       </header>
 
       <section className="dashboard-grid">
@@ -146,6 +159,11 @@ export default function DashboardPage() {
         <PositionsList />
         <OrderHistory />
       </section>
+
+      <DepositModal
+        isOpen={isDepositModalOpen}
+        onClose={() => setIsDepositModalOpen(false)}
+      />
     </main>
   );
 }
