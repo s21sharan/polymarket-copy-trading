@@ -17,6 +17,10 @@ interface RelationshipSetupProps {
   onCreateSessionKey?: (relationshipId: string) => Promise<void>;
 }
 
+const inputClass =
+  "w-full h-11 px-3 rounded-lg bg-[#0a0a0a] border border-[#262626] text-[#fafafa] text-sm placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#404040]";
+const labelClass = "block text-[#a3a3a3] text-xs font-medium mb-1.5";
+
 export default function RelationshipSetup({
   sessionKeyId,
   sessionKeyAuthorized = false,
@@ -45,9 +49,7 @@ export default function RelationshipSetup({
     try {
       const leadersList = await getLeaders();
       setLeaders(leadersList);
-      if (leadersList.length > 0) {
-        setSelectedLeaderId(leadersList[0].id);
-      }
+      if (leadersList.length > 0) setSelectedLeaderId(leadersList[0].id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load leaders");
     }
@@ -58,15 +60,12 @@ export default function RelationshipSetup({
       setError("Wallet not connected");
       return;
     }
-
     if (!selectedLeaderId) {
       setError("Please select a leader");
       return;
     }
-
     setIsCreating(true);
     setError(undefined);
-
     try {
       const result = await createRelationship({
         follower_wallet: safeAddress,
@@ -77,11 +76,8 @@ export default function RelationshipSetup({
         max_daily_loss_usdc: parseFloat(maxDailyLoss),
         max_slippage_bps: parseInt(maxSlippage),
       });
-
       setRelationshipId(result.relationship_id);
       onRelationshipCreated?.(result.relationship_id);
-      
-      // If session key doesn't exist yet, create it with relationship_id
       if (!sessionKeyId && onCreateSessionKey) {
         await onCreateSessionKey(result.relationship_id);
       }
@@ -97,10 +93,8 @@ export default function RelationshipSetup({
       setError("No relationship to activate");
       return;
     }
-
     setIsActivating(true);
     setError(undefined);
-
     try {
       await activateRelationship(relationshipId, false);
       onRelationshipActivated?.();
@@ -112,24 +106,23 @@ export default function RelationshipSetup({
   };
 
   return (
-    <div className="card">
-      <h2>Relationship Setup</h2>
-      <p className="muted">
-        Create and activate a copy trading relationship with a leader.
-      </p>
+    <section className="rounded-xl border border-[#262626] bg-[#141414] p-5 space-y-5">
+      <h2 className="text-[#fafafa] font-semibold text-sm">Relationship</h2>
+      <p className="text-[#737373] text-xs">Create and activate a copy relationship with a leader.</p>
 
-      {error && <p className="error">{error}</p>}
+      {error && <p className="text-[#ef4444] text-sm">{error}</p>}
 
-      <div className="field">
-        <label htmlFor="leader">Leader</label>
+      <div>
+        <label htmlFor="leader" className={labelClass}>Leader</label>
         <select
           id="leader"
           value={selectedLeaderId}
           onChange={(e) => setSelectedLeaderId(e.target.value)}
           disabled={isCreating || isActivating}
+          className={inputClass}
         >
           {leaders.length === 0 ? (
-            <option value="">Loading leaders...</option>
+            <option value="">Loading...</option>
           ) : (
             leaders.map((leader) => (
               <option key={leader.id} value={leader.id}>
@@ -140,97 +133,59 @@ export default function RelationshipSetup({
         </select>
       </div>
 
-      <div className="inline">
-        <div className="field" style={{ flex: 1 }}>
-          <label htmlFor="allocation">Allocation (USDC)</label>
-          <input
-            id="allocation"
-            type="number"
-            value={allocation}
-            onChange={(e) => setAllocation(e.target.value)}
-            placeholder="250"
-            disabled={isCreating || isActivating}
-          />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="allocation" className={labelClass}>Allocation (USDC)</label>
+          <input id="allocation" type="number" placeholder="250" value={allocation} onChange={(e) => setAllocation(e.target.value)} disabled={isCreating || isActivating} className={inputClass} />
         </div>
-        <div className="field" style={{ flex: 1 }}>
-          <label htmlFor="slippage">Max slippage (bps)</label>
-          <input
-            id="slippage"
-            type="number"
-            value={maxSlippage}
-            onChange={(e) => setMaxSlippage(e.target.value)}
-            placeholder="75"
-            disabled={isCreating || isActivating}
-          />
+        <div>
+          <label htmlFor="slippage" className={labelClass}>Max slippage (bps)</label>
+          <input id="slippage" type="number" placeholder="75" value={maxSlippage} onChange={(e) => setMaxSlippage(e.target.value)} disabled={isCreating || isActivating} className={inputClass} />
         </div>
       </div>
 
-      <div className="field">
-        <label htmlFor="maxPerMarket">Max per market (USDC)</label>
-        <input
-          id="maxPerMarket"
-          type="number"
-          value={maxPerMarket}
-          onChange={(e) => setMaxPerMarket(e.target.value)}
-          placeholder="100"
-          disabled={isCreating || isActivating}
-        />
+      <div>
+        <label htmlFor="maxPerMarket" className={labelClass}>Max per market (USDC)</label>
+        <input id="maxPerMarket" type="number" placeholder="100" value={maxPerMarket} onChange={(e) => setMaxPerMarket(e.target.value)} disabled={isCreating || isActivating} className={inputClass} />
+      </div>
+      <div>
+        <label htmlFor="maxExposure" className={labelClass}>Max total exposure (USDC)</label>
+        <input id="maxExposure" type="number" placeholder="1000" value={maxExposure} onChange={(e) => setMaxExposure(e.target.value)} disabled={isCreating || isActivating} className={inputClass} />
+      </div>
+      <div>
+        <label htmlFor="maxDailyLoss" className={labelClass}>Max daily loss (USDC)</label>
+        <input id="maxDailyLoss" type="number" placeholder="50" value={maxDailyLoss} onChange={(e) => setMaxDailyLoss(e.target.value)} disabled={isCreating || isActivating} className={inputClass} />
       </div>
 
-      <div className="field">
-        <label htmlFor="maxExposure">Max total exposure (USDC)</label>
-        <input
-          id="maxExposure"
-          type="number"
-          value={maxExposure}
-          onChange={(e) => setMaxExposure(e.target.value)}
-          placeholder="1000"
-          disabled={isCreating || isActivating}
-        />
-      </div>
-
-      <div className="field">
-        <label htmlFor="maxDailyLoss">Max daily loss (USDC)</label>
-        <input
-          id="maxDailyLoss"
-          type="number"
-          value={maxDailyLoss}
-          onChange={(e) => setMaxDailyLoss(e.target.value)}
-          placeholder="50"
-          disabled={isCreating || isActivating}
-        />
-      </div>
-
-      <div className="inline">
+      <div className="flex flex-wrap gap-3 pt-2">
         <button
-          className="button"
+          type="button"
           onClick={handleCreateRelationship}
           disabled={isCreating || isActivating || !selectedLeaderId}
+          className="h-11 px-5 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none"
         >
-          {isCreating ? "Creating..." : "Create Relationship"}
+          {isCreating ? "Creating…" : "Create relationship"}
         </button>
         {relationshipId && (
           <button
-            className="button secondary"
+            type="button"
             onClick={handleActivateRelationship}
             disabled={isActivating || !sessionKeyAuthorized}
+            className="h-11 px-5 rounded-full border border-[#404040] text-[#fafafa] font-medium text-sm hover:bg-[#262626] transition-colors disabled:opacity-50 disabled:pointer-events-none"
           >
-            {isActivating ? "Activating..." : "Activate Relationship"}
+            {isActivating ? "Activating…" : "Activate"}
           </button>
         )}
       </div>
 
       {relationshipId && (
-        <p className="muted">
+        <p className="text-[#737373] text-xs">
           Relationship ID: {relationshipId}
           {!sessionKeyAuthorized && (
-            <span className="warning">
-              {" "}
-              • Session key must be authorized before activation
-            </span>
+            <span className="text-[#f59e0b] ml-1">· Authorize session key before activating</span>
           )}
         </p>
       )}
-    </div>
+    </section>
   );
 }

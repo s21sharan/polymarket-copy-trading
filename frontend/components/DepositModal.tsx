@@ -4,6 +4,17 @@ import { useState, useCallback } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useWallet } from "../providers/WalletContext";
 import useUsdcBalance from "../hooks/useUsdcBalance";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+function getAppUrl(): string {
+  if (typeof window !== "undefined") return window.location.origin;
+  return process.env.NEXT_PUBLIC_APP_URL ?? "";
+}
 
 interface DepositModalProps {
   isOpen: boolean;
@@ -14,10 +25,17 @@ export default function DepositModal({ isOpen, onClose }: DepositModalProps) {
   const { safeAddress } = useWallet();
   const { balance, isLoading: balanceLoading, refresh } = useUsdcBalance(safeAddress);
   const [copied, setCopied] = useState(false);
+  const [cardLoading, setCardLoading] = useState(false);
+  const [cardError, setCardError] = useState<string | null>(null);
+
+  const appUrl = getAppUrl();
+  const depositPageUrl =
+    safeAddress && appUrl
+      ? `${appUrl}/deposit?address=${encodeURIComponent(safeAddress)}`
+      : "";
 
   const copyAddress = useCallback(async () => {
     if (!safeAddress) return;
-
     try {
       await navigator.clipboard.writeText(safeAddress);
       setCopied(true);
@@ -27,74 +45,67 @@ export default function DepositModal({ isOpen, onClose }: DepositModalProps) {
     }
   }, [safeAddress]);
 
-  const handleBackdropClick = useCallback(
-    (e: React.MouseEvent) => {
-      if (e.target === e.currentTarget) {
-        onClose();
+  const payWithCard = useCallback(async () => {
+    if (!safeAddress) return;
+    setCardError(null);
+    setCardLoading(true);
+    try {
+      const base = typeof window !== "undefined" ? window.location.origin : "";
+      const res = await fetch(
+        `${base}/api/deposit/moonpay-url?address=${encodeURIComponent(safeAddress)}`
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        setCardError(data.error ?? "Could not open card payment.");
+        return;
       }
-    },
-    [onClose]
-  );
-
-  if (!isOpen) return null;
+      if (data.url) {
+        window.open(data.url, "_blank", "noopener,noreferrer");
+      } else {
+        setCardError("Invalid response.");
+      }
+    } catch (e) {
+      setCardError("Something went wrong.");
+    } finally {
+      setCardLoading(false);
+    }
+  }, [safeAddress]);
 
   return (
-    <div className="modal-backdrop" onClick={handleBackdropClick}>
-      <div className="modal-content deposit-modal">
-        <div className="modal-header">
-          <button className="modal-back" onClick={onClose} aria-label="Close">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M19 12H5M12 19l-7-7 7-7" />
-            </svg>
-          </button>
-          <div className="modal-title">
-            <h2>Transfer Crypto</h2>
-            <span className="modal-subtitle">
-              Balance: ${balanceLoading ? "..." : balance}
-            </span>
-          </div>
-          <button className="modal-close" onClick={onClose} aria-label="Close">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 6L6 18M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md bg-[#141414] border-[#262626] text-[#fafafa]">
+        <DialogHeader>
+          <DialogTitle className="text-[#fafafa] font-semibold text-lg">Deposit</DialogTitle>
+          <p className="text-[#737373] text-sm mt-1">
+            Balance: {balanceLoading ? "—" : `$${balance}`}
+          </p>
+        </DialogHeader>
 
-        <div className="deposit-selectors">
-          <div className="deposit-selector">
-            <label>Supported token</label>
-            <div className="deposit-select">
-              <span className="deposit-select-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="10" fill="#2775CA" />
-                  <path d="M12 6v12M8 10h8M8 14h8" stroke="white" strokeWidth="1.5" />
-                </svg>
-              </span>
-              <span>USDC</span>
+        <div className="grid grid-cols-2 gap-3 py-2">
+          <div>
+            <p className="text-[#737373] text-xs mb-1">Token</p>
+            <div className="flex items-center gap-2 rounded-lg border border-[#262626] bg-[#0a0a0a] px-3 py-2 text-sm text-[#fafafa]">
+              <span className="size-5 rounded-full bg-[#2775CA] flex items-center justify-center text-white text-xs font-bold">$</span>
+              USDC
             </div>
           </div>
-          <div className="deposit-selector">
-            <label>Supported chain</label>
-            <div className="deposit-select">
-              <span className="deposit-select-icon">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                  <circle cx="12" cy="12" r="10" fill="#8247E5" />
-                  <path d="M12 7l4 5-4 5-4-5z" fill="white" />
-                </svg>
-              </span>
-              <span>Polygon</span>
+          <div>
+            <p className="text-[#737373] text-xs mb-1">Network</p>
+            <div className="flex items-center gap-2 rounded-lg border border-[#262626] bg-[#0a0a0a] px-3 py-2 text-sm text-[#fafafa]">
+              <span className="size-5 rounded-full bg-[#8247E5]" />
+              Polygon
             </div>
           </div>
         </div>
 
-        <div className="deposit-qr-container">
-          {safeAddress ? (
+        <div className="flex justify-center rounded-xl border border-[#262626] bg-[#0a0a0a] p-4">
+          {depositPageUrl ? (
             <QRCodeSVG
-              value={safeAddress}
+              value={depositPageUrl}
               size={180}
               level="M"
               bgColor="transparent"
-              fgColor="#f5f7fb"
+              fgColor="#fafafa"
               imageSettings={{
                 src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%238247E5'/%3E%3Cpath d='M12 7l4 5-4 5-4-5z' fill='white'/%3E%3C/svg%3E",
                 height: 32,
@@ -103,63 +114,55 @@ export default function DepositModal({ isOpen, onClose }: DepositModalProps) {
               }}
             />
           ) : (
-            <div className="deposit-qr-placeholder">
-              <p className="muted">No wallet connected</p>
-            </div>
+            <p className="text-[#737373] text-sm py-8">No wallet connected</p>
           )}
         </div>
+        <p className="text-[#737373] text-xs text-center">
+          Scan to open deposit page · Pay with card or send USDC
+        </p>
 
-        <div className="deposit-address-section">
-          <div className="deposit-address-header">
-            <span>Your deposit address</span>
-            <button className="deposit-info-btn" title="Send USDC on Polygon to this address">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 16v-4M12 8h.01" />
-              </svg>
-            </button>
-          </div>
-          <div className="deposit-address-box">
-            <span className="deposit-address mono">
+        <div>
+          <p className="text-[#a3a3a3] text-xs font-medium mb-2">Deposit address</p>
+          <div className="rounded-lg border border-[#262626] overflow-hidden bg-[#0a0a0a]">
+            <p className="p-3 font-mono text-xs break-all text-[#fafafa]">
               {safeAddress || "Not connected"}
-            </span>
+            </p>
             <button
-              className="deposit-copy-btn"
+              type="button"
               onClick={copyAddress}
               disabled={!safeAddress}
+              className="w-full py-3 border-t border-[#262626] text-[#22c55e] font-medium text-sm hover:bg-[#141414] transition-colors disabled:opacity-50 disabled:pointer-events-none"
             >
-              {copied ? (
-                <>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M20 6L9 17l-5-5" />
-                  </svg>
-                  Copied!
-                </>
-              ) : (
-                <>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <rect x="9" y="9" width="13" height="13" rx="2" />
-                    <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
-                  </svg>
-                  Copy address
-                </>
-              )}
+              {copied ? "Copied" : "Copy address"}
             </button>
           </div>
         </div>
 
-        <div className="deposit-info">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M12 16v-4M12 8h.01" />
-          </svg>
-          <span>Send only <strong>USDC</strong> on <strong>Polygon</strong> network to this address</span>
-        </div>
-
-        <button className="deposit-refresh-btn" onClick={refresh} disabled={balanceLoading}>
-          {balanceLoading ? "Refreshing..." : "Refresh Balance"}
+        <button
+          type="button"
+          onClick={payWithCard}
+          disabled={!safeAddress || cardLoading}
+          className="w-full h-11 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none"
+        >
+          {cardLoading ? "Opening…" : "Buy with card"}
         </button>
-      </div>
-    </div>
+        {cardError && (
+          <p className="text-[#ef4444] text-xs text-center">{cardError}</p>
+        )}
+
+        <p className="text-[#737373] text-xs">
+          Send only USDC on Polygon to this address.
+        </p>
+
+        <button
+          type="button"
+          onClick={refresh}
+          disabled={balanceLoading}
+          className="w-full h-11 rounded-full border border-[#404040] text-[#fafafa] font-medium text-sm hover:bg-[#262626] transition-colors disabled:opacity-50"
+        >
+          {balanceLoading ? "Refreshing…" : "Refresh balance"}
+        </button>
+      </DialogContent>
+    </Dialog>
   );
 }

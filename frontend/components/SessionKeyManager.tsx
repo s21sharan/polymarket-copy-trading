@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import useSessionKeyAuthorization from "../hooks/useSessionKeyAuthorization";
-import { createSessionKey, type CreateSessionKeyResponse } from "../lib/api";
+import { type CreateSessionKeyResponse } from "../lib/api";
 import { useWallet } from "../providers/WalletContext";
 
 interface SessionKeyManagerProps {
@@ -13,43 +13,34 @@ interface SessionKeyManagerProps {
 
 export default function SessionKeyManager({
   initialSessionKey,
-  onSessionKeyCreated,
   onSessionKeyAuthorized,
 }: SessionKeyManagerProps) {
   const { safeAddress, eoaAddress } = useWallet();
-  const { 
-    authorizeSessionKey, 
-    checkAuthorization, 
+  const {
+    authorizeSessionKey,
+    checkAuthorization,
     enableModule,
     getModuleAddress,
-    isAuthorizing, 
+    isAuthorizing,
     isEnablingModule,
-    error 
+    error,
   } = useSessionKeyAuthorization();
-  const [sessionKey, setSessionKey] = useState<CreateSessionKeyResponse | undefined>(
-    initialSessionKey
-  );
-  const [isCreating, setIsCreating] = useState(false);
+  const [sessionKey, setSessionKey] = useState<CreateSessionKeyResponse | undefined>(initialSessionKey);
   const [isChecking, setIsChecking] = useState(false);
   const [isAuthorized, setIsAuthorized] = useState(false);
   const [authError, setAuthError] = useState<string>();
 
   useEffect(() => {
-    if (initialSessionKey) {
-      setSessionKey(initialSessionKey);
-    }
+    if (initialSessionKey) setSessionKey(initialSessionKey);
   }, [initialSessionKey]);
 
   useEffect(() => {
-    if (sessionKey?.public_key) {
-      checkAuthStatus();
-    }
+    if (sessionKey?.public_key) checkAuthStatus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey?.public_key]);
 
   const checkAuthStatus = async () => {
     if (!sessionKey?.public_key) return;
-
     setIsChecking(true);
     try {
       const authorized = await checkAuthorization(sessionKey.public_key);
@@ -61,41 +52,13 @@ export default function SessionKeyManager({
     }
   };
 
-  const handleCreateSessionKey = async () => {
-    if (!safeAddress) {
-      setAuthError("Wallet not connected");
-      return;
-    }
-
-    setIsCreating(true);
-    setAuthError(undefined);
-
-    try {
-      const key = await createSessionKey({
-        follower_wallet_address: safeAddress,
-        expiry_days: 7,
-      });
-      setSessionKey(key);
-      onSessionKeyCreated?.(key);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : "Failed to create session key");
-    } finally {
-      setIsCreating(false);
-    }
-  };
-
-
   const handleAuthorize = async () => {
     if (!sessionKey) {
       setAuthError("No session key to authorize");
       return;
     }
-
     setAuthError(undefined);
-
     try {
-      // Compute policy hash (should match backend computation)
-      // Backend uses SHA-256 of serialized policy JSON
       const policyJson = JSON.stringify({
         max_per_market_usdc: sessionKey.policy.max_per_market_usdc,
         max_total_exposure_usdc: sessionKey.policy.max_total_exposure_usdc,
@@ -103,25 +66,18 @@ export default function SessionKeyManager({
         allowed_operations: sessionKey.policy.allowed_operations,
         expiry_days: sessionKey.policy.expiry_days,
       });
-
-      // Use Web Crypto API to compute SHA-256 hash (must match backend format: 0x + lowercase hex)
       const encoder = new TextEncoder();
       const data = encoder.encode(policyJson);
       const hashBuffer = await crypto.subtle.digest("SHA-256", data);
       const hashArray = Array.from(new Uint8Array(hashBuffer));
       const policyHash = "0x" + hashArray.map((b) => b.toString(16).padStart(2, "0")).join("").toLowerCase();
-
-      const expiryTimestamp = BigInt(
-        Math.floor(new Date(sessionKey.valid_until).getTime() / 1000)
-      );
-
+      const expiryTimestamp = BigInt(Math.floor(new Date(sessionKey.valid_until).getTime() / 1000));
       await authorizeSessionKey(sessionKey.public_key, policyHash, expiryTimestamp);
       setIsAuthorized(true);
       onSessionKeyAuthorized?.();
-    } catch (err: any) {
-      // Check if it's a module not enabled error
-      if (err?.message === "MODULE_NOT_ENABLED" || (err?.message && err.message.includes("not enabled"))) {
-        // Don't set authError here - we'll show a special UI for this
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === "MODULE_NOT_ENABLED" || msg.includes("not enabled")) {
         setAuthError("MODULE_NOT_ENABLED");
       } else {
         setAuthError(err instanceof Error ? err.message : "Failed to authorize session key");
@@ -129,198 +85,106 @@ export default function SessionKeyManager({
     }
   };
 
-  return (
-    <div className="card">
-      <h2>Session Key</h2>
-      <p className="muted">
-        Create and authorize a session key for offline trading.
-      </p>
+  const btnPrimary =
+    "h-11 px-5 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none";
+  const btnSecondary =
+    "h-11 px-5 rounded-full border border-[#404040] text-[#fafafa] font-medium text-sm hover:bg-[#262626] transition-colors disabled:opacity-50 disabled:pointer-events-none";
 
-      {(error || authError) && (
-        <p className="error">{error || authError}</p>
+  return (
+    <section className="rounded-xl border border-[#262626] bg-[#141414] p-5 space-y-5">
+      <h2 className="text-[#fafafa] font-semibold text-sm">Session key</h2>
+      <p className="text-[#737373] text-xs">Authorize a session key for copy trading.</p>
+
+      {(error || authError) && authError !== "MODULE_NOT_ENABLED" && (
+        <p className="text-[#ef4444] text-sm">{error || authError}</p>
       )}
 
       {!sessionKey ? (
-        <button
-          className="button"
-          onClick={handleCreateSessionKey}
-          disabled={isCreating || !safeAddress}
-        >
-          {isCreating ? "Creating..." : "Create Session Key"}
-        </button>
+        <p className="text-[#737373] text-sm">Session key is created when you create a relationship above.</p>
       ) : (
-        <div>
-          <div className="status-line">
-            <span>Session Key Address</span>
-            <span className="mono">{sessionKey.public_key}</span>
+        <div className="space-y-4">
+          <div className="flex justify-between items-start text-sm border-b border-[#262626] pb-3">
+            <span className="text-[#737373]">Address</span>
+            <span className="text-[#fafafa] font-mono text-xs break-all text-right">{sessionKey.public_key}</span>
           </div>
-          <div className="status-line">
-            <span>Status</span>
-            <span>
-              {isChecking
-                ? "Checking..."
-                : isAuthorized
-                ? "Authorized"
-                : "Not Authorized"}
+          <div className="flex justify-between items-center text-sm border-b border-[#262626] pb-3">
+            <span className="text-[#737373]">Status</span>
+            <span className={isAuthorized ? "text-[#22c55e] font-medium" : "text-[#a3a3a3]"}>
+              {isChecking ? "Checking…" : isAuthorized ? "Authorized" : "Not authorized"}
             </span>
           </div>
-          <div className="status-line">
-            <span>Valid Until</span>
-            <span>{new Date(sessionKey.valid_until).toLocaleString()}</span>
+          <div className="flex justify-between items-center text-sm border-b border-[#262626] pb-3">
+            <span className="text-[#737373]">Valid until</span>
+            <span className="text-[#fafafa]">{new Date(sessionKey.valid_until).toLocaleString()}</span>
           </div>
-          <div className="status-line">
-            <span>Max Per Market</span>
-            <span>${sessionKey.policy.max_per_market_usdc} USDC</span>
-          </div>
-          <div className="status-line">
-            <span>Max Total Exposure</span>
-            <span>${sessionKey.policy.max_total_exposure_usdc} USDC</span>
-          </div>
-          <div className="status-line">
-            <span>Max Daily Loss</span>
-            <span>${sessionKey.policy.max_daily_loss_usdc} USDC</span>
+          <div className="flex justify-between items-center text-sm">
+            <span className="text-[#737373]">Max per market</span>
+            <span className="text-[#fafafa]">${sessionKey.policy.max_per_market_usdc} USDC</span>
           </div>
 
           {!isAuthorized && (
-            <div>
+            <div className="pt-4 space-y-4">
               {authError === "MODULE_NOT_ENABLED" ? (
-                <div style={{ 
-                  padding: "20px", 
-                  background: "#fff3cd", 
-                  borderRadius: "8px", 
-                  marginBottom: "16px",
-                  border: "1px solid #ffc107",
-                  color: "#856404"
-                }}>
-                  <p style={{ margin: "0 0 16px 0", fontWeight: "bold", fontSize: "16px", color: "#856404" }}>
-                    ⚠️ Enable SessionKeyModule on Your Safe
+                <div className="rounded-lg border border-[#404040] bg-[#1c1c1c] p-4 space-y-4">
+                  <p className="text-[#fafafa] font-medium text-sm">Enable SessionKeyModule on your Safe</p>
+                  <p className="text-[#a3a3a3] text-xs">
+                    Enable the module once, then authorize this session key.
                   </p>
-                  <p style={{ margin: "0 0 16px 0", fontSize: "14px", lineHeight: "1.6", color: "#856404" }}>
-                    Before you can authorize session keys, you need to enable the SessionKeyModule on your Safe wallet. 
-                    We can do this automatically with one click!
-                  </p>
-
                   {eoaAddress && (
-                    <div style={{ 
-                      marginBottom: "16px", 
-                      padding: "12px", 
-                      background: "#f8f9fa", 
-                      borderRadius: "6px",
-                      border: "1px solid #dee2e6"
-                    }}>
-                      <p style={{ margin: "0 0 8px 0", fontSize: "12px", fontWeight: "600", color: "#212529" }}>
-                        Your Wallet Address (connect this in Safe UI):
-                      </p>
-                      <code style={{ 
-                        fontSize: "11px", 
-                        wordBreak: "break-all",
-                        color: "#212529",
-                        fontFamily: "monospace"
-                      }}>
-                        {eoaAddress}
-                      </code>
+                    <div className="rounded-lg bg-[#0a0a0a] p-3">
+                      <p className="text-[#737373] text-xs mb-1">Your wallet (use in Safe UI)</p>
+                      <code className="text-[#fafafa] text-xs font-mono break-all">{eoaAddress}</code>
                     </div>
                   )}
-                  <div style={{ marginBottom: "16px" }}>
-                    <label style={{ 
-                      display: "block", 
-                      marginBottom: "8px", 
-                      fontSize: "13px", 
-                      fontWeight: "600",
-                      color: "#856404"
-                    }}>
-                      Module Address:
-                    </label>
-                    <div style={{ 
-                      display: "flex", 
-                      gap: "8px",
-                      alignItems: "center"
-                    }}>
-                      <code style={{ 
-                        fontSize: "12px", 
-                        wordBreak: "break-all",
-                        padding: "8px 12px",
-                        background: "#fff",
-                        border: "1px solid #dee2e6",
-                        borderRadius: "4px",
-                        flex: "1",
-                        fontFamily: "monospace",
-                        color: "#212529"
-                      }}>
+                  <div>
+                    <p className="text-[#737373] text-xs mb-1">Module address</p>
+                    <div className="flex gap-2 items-center">
+                      <code className="flex-1 text-[#fafafa] text-xs font-mono break-all bg-[#0a0a0a] border border-[#262626] rounded-lg px-3 py-2">
                         {getModuleAddress() || "Not configured"}
                       </code>
                       <button
+                        type="button"
                         onClick={() => {
-                          const address = getModuleAddress();
-                          if (address) {
-                            navigator.clipboard.writeText(address);
-                            alert("Module address copied to clipboard!");
-                          }
+                          const addr = getModuleAddress();
+                          if (addr) navigator.clipboard.writeText(addr);
                         }}
-                        style={{
-                          padding: "8px 12px",
-                          background: "#6c757d",
-                          color: "white",
-                          border: "none",
-                          borderRadius: "4px",
-                          cursor: "pointer",
-                          fontSize: "12px"
-                        }}
+                        className={btnSecondary}
                       >
                         Copy
                       </button>
                     </div>
                   </div>
-
-                  <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
-                    <button
-                      className="button"
-                      onClick={async () => {
-                        try {
-                          await enableModule();
-                          // Module is now enabled, check auth status and try to authorize
-                          await checkAuthStatus();
-                          if (sessionKey) {
-                            await handleAuthorize();
-                          }
-                        } catch (err) {
-                          setAuthError(err instanceof Error ? err.message : "Failed to enable module");
-                        }
-                      }}
-                      disabled={isEnablingModule || isChecking}
-                      style={{ 
-                        flex: "1", 
-                        minWidth: "200px",
-                        background: "#007bff",
-                        color: "white",
-                        border: "none",
-                        fontSize: "16px",
-                        padding: "12px 24px"
-                      }}
-                    >
-                      {isEnablingModule ? "Enabling Module..." : "Enable Module Automatically"}
-                    </button>
-                  </div>
-                  <p style={{ margin: "12px 0 0 0", fontSize: "12px", color: "#856404", fontStyle: "italic" }}>
-                    This will send a transaction from your wallet to enable the module. You'll need to approve it in your Magic Link wallet.
-                  </p>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await enableModule();
+                        await checkAuthStatus();
+                        if (sessionKey) await handleAuthorize();
+                      } catch (err) {
+                        setAuthError(err instanceof Error ? err.message : "Failed to enable module");
+                      }
+                    }}
+                    disabled={isEnablingModule || isChecking}
+                    className={btnPrimary}
+                  >
+                    {isEnablingModule ? "Enabling…" : "Enable module"}
+                  </button>
                 </div>
               ) : (
                 <button
-                  className="button"
+                  type="button"
                   onClick={handleAuthorize}
                   disabled={isAuthorizing || isChecking}
+                  className={btnPrimary}
                 >
-                  {isAuthorizing ? "Authorizing..." : "Authorize on-chain"}
+                  {isAuthorizing ? "Authorizing…" : "Authorize on-chain"}
                 </button>
-              )}
-              {authError && authError !== "MODULE_NOT_ENABLED" && (
-                <p className="error" style={{ marginTop: "12px" }}>{authError}</p>
               )}
             </div>
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }
