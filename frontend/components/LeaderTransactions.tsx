@@ -2,6 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { getLeaderDeltas, type LeaderDelta } from "../lib/api";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface LeaderTransactionsProps {
   leaderId: string;
@@ -16,48 +19,64 @@ export default function LeaderTransactions({ leaderId }: LeaderTransactionsProps
     queryKey: ["leaderDeltas", leaderId],
     queryFn: () => getLeaderDeltas(leaderId),
     enabled: !!leaderId,
-    refetchInterval: 30000, // Refresh every 30 seconds
+    refetchInterval: 30000,
   });
 
   if (isLoading) {
     return (
-      <div className="card">
-        <h2>Position Changes</h2>
-        <p className="muted">Loading transactions...</p>
-      </div>
+      <Card>
+        <CardHeader>
+          <h2 className="font-semibold">Position Changes</h2>
+        </CardHeader>
+        <CardContent>
+          <Skeleton className="h-20 w-full rounded-md" />
+        </CardContent>
+      </Card>
     );
   }
 
   if (error) {
     return (
-      <div className="card">
-        <h2>Position Changes</h2>
-        <p className="error">
-          {error instanceof Error ? error.message : "Failed to load transactions"}
-        </p>
-      </div>
+      <Card>
+        <CardHeader>
+          <h2 className="font-semibold">Position Changes</h2>
+        </CardHeader>
+        <CardContent>
+          <p className="text-destructive text-sm">
+            {error instanceof Error ? error.message : "Failed to load transactions"}
+          </p>
+        </CardContent>
+      </Card>
     );
   }
 
   if (!deltas || deltas.length === 0) {
     return (
-      <div className="card">
-        <h2>Position Changes</h2>
-        <p className="muted">No transactions recorded yet</p>
-      </div>
+      <Card>
+        <CardHeader>
+          <h2 className="font-semibold">Position Changes</h2>
+        </CardHeader>
+        <CardContent>
+          <p className="text-muted-foreground text-sm">No transactions recorded yet</p>
+        </CardContent>
+      </Card>
     );
   }
 
   return (
-    <div className="card">
-      <h2>Position Changes</h2>
-      <p className="muted">{deltas.length} transactions</p>
-      <div className="transactions-list">
-        {deltas.map((delta) => (
-          <TransactionItem key={`${delta.tx_hash}-${delta.log_index}`} delta={delta} />
-        ))}
-      </div>
-    </div>
+    <Card>
+      <CardHeader>
+        <h2 className="font-semibold">Position Changes</h2>
+        <p className="text-muted-foreground text-sm">{deltas.length} transactions</p>
+      </CardHeader>
+      <CardContent>
+        <div className="space-y-3 max-h-[500px] overflow-y-auto">
+          {deltas.map((delta) => (
+            <TransactionItem key={`${delta.tx_hash}-${delta.log_index}`} delta={delta} />
+          ))}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -66,37 +85,35 @@ function TransactionItem({ delta }: { delta: LeaderDelta }) {
   const positionDeltas = delta.payload?.deltas || [];
 
   return (
-    <div className="transaction-item">
-      <div className="transaction-header">
-        <span className="transaction-time">
+    <div className="rounded-lg border border-border bg-card p-4 space-y-2">
+      <div className="flex justify-between items-center text-sm">
+        <span className="text-muted-foreground">
           {timestamp.toLocaleDateString()} {timestamp.toLocaleTimeString()}
         </span>
         <a
           href={`https://polygonscan.com/tx/${delta.tx_hash}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="transaction-link"
+          className="text-primary hover:underline text-sm"
         >
           View Tx
         </a>
       </div>
-      <div className="transaction-block">
-        Block #{delta.block_number}
-      </div>
+      <p className="text-muted-foreground text-xs">Block #{delta.block_number}</p>
       {positionDeltas.length > 0 ? (
-        <div className="position-deltas">
+        <div className="space-y-2">
           {positionDeltas.map((pd, idx) => {
             const amount = parseFloat(pd.amount_delta);
             const side = amount > 0 ? "BUY" : "SELL";
             const absAmount = Math.abs(amount);
             return (
-              <div key={idx} className="position-delta-item">
-                <span className={`delta-side delta-side-${side.toLowerCase()}`}>
+              <div key={idx} className="flex items-center gap-2 text-sm">
+                <Badge variant={side === "BUY" ? "default" : "secondary"} className="text-xs">
                   {side}
-                </span>
-                <span className="delta-amount">{absAmount.toFixed(2)}</span>
-                <span className="delta-outcome">{pd.outcome}</span>
-                <span className="delta-token muted" title={pd.token_id}>
+                </Badge>
+                <span className="font-medium">{absAmount.toFixed(2)}</span>
+                <span>{pd.outcome}</span>
+                <span className="font-mono text-xs text-muted-foreground truncate max-w-[80px]" title={pd.token_id}>
                   {pd.token_id.slice(0, 8)}...
                 </span>
               </div>
@@ -104,7 +121,7 @@ function TransactionItem({ delta }: { delta: LeaderDelta }) {
           })}
         </div>
       ) : (
-        <p className="muted">No position data</p>
+        <p className="text-muted-foreground text-sm">No position data</p>
       )}
     </div>
   );

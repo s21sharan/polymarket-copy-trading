@@ -255,6 +255,18 @@ See `PLAN.md` for detailed architecture, message contracts, and development plan
 | `RECONCILE_INTERVAL_SECS` | `300` | Reconciler check interval |
 | `CATCHUP_BLOCK_LOOKBACK` | `1000` | Blocks to scan on startup |
 
+### Frontend (Deposit / Buy with card)
+
+For the deposit modal and public `/deposit` page (scan QR → pay with card via MoonPay):
+
+| Variable | Description |
+|----------|-------------|
+| `NEXT_PUBLIC_APP_URL` | Canonical app URL for QR deposit links (e.g. `https://app.example.com`) |
+| `NEXT_PUBLIC_MOONPAY_PUBLIC_KEY` | MoonPay publishable key ([dashboard](https://dashboard.moonpay.com)) |
+| `MOONPAY_SECRET_KEY` | MoonPay secret key (server-side; required to sign buy URLs when pre-filling wallet address) |
+
+Without `MOONPAY_SECRET_KEY`, MoonPay may reject production buy URLs. Use sandbox keys (`pk_test_*` / `sk_test_*`) for development.
+
 ### Getting a Polygon WebSocket URL
 
 1. **Alchemy** (recommended): https://alchemy.com

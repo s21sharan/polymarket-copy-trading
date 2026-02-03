@@ -1,27 +1,73 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
 :root {
-  color-scheme: light;
-  --bg: #0b0d10;
-  --surface: #12151b;
-  --surface-strong: #171b23;
-  --border: #202733;
-  --muted: #8d95a3;
-  --text: #f5f7fb;
-  --accent: #8cf2ff;
-  --accent-strong: #29c1d9;
-  --warning: #f3a86b;
+  color-scheme: dark;
+  /* Robinhood-style: near-black, high contrast, green/red semantic */
+  --bg: #0a0a0a;
+  --surface: #141414;
+  --surface-strong: #1c1c1c;
+  --border: #262626;
+  --muted: #737373;
+  --text: #fafafa;
+  --success: #22c55e;
+  --success-muted: rgba(34, 197, 94, 0.15);
+  --danger: #ef4444;
+  --danger-muted: rgba(239, 68, 68, 0.15);
+  --radius: 0.75rem;
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #141414;
+  --card-foreground: #fafafa;
+  --popover: #141414;
+  --popover-foreground: #fafafa;
+  --primary: #22c55e;
+  --primary-foreground: #0a0a0a;
+  --secondary: #262626;
+  --secondary-foreground: #fafafa;
+  --muted-foreground: #a3a3a3;
+  --accent-foreground: #fafafa;
+  --destructive: #ef4444;
+  --input: #262626;
+  --ring: #404040;
+  --chart-1: #22c55e;
+  --chart-2: #3b82f6;
+  --chart-3: #a855f7;
+  --chart-4: #f59e0b;
+  --chart-5: #ec4899;
+  --sidebar: #0f0f0f;
+  --sidebar-foreground: #fafafa;
+  --sidebar-primary: #22c55e;
+  --sidebar-primary-foreground: #0a0a0a;
+  --sidebar-accent: #1c1c1c;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-border: #262626;
+  --sidebar-ring: #404040;
 }
 
 * {
   box-sizing: border-box;
 }
 
-html,
+html {
+  overscroll-behavior: none;
+  height: auto;
+  min-height: 0;
+}
+
 body {
   padding: 0;
   margin: 0;
-  font-family: "Inter", "SF Pro Text", system-ui, -apple-system, sans-serif;
-  background: var(--bg);
-  color: var(--text);
+  min-height: 0;
+  height: auto;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: var(--background);
+  color: var(--foreground);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
 }
 
 a {
@@ -30,7 +76,7 @@ a {
 }
 
 main {
-  min-height: 100vh;
+  /* No min-height to avoid extra scroll room on short pages */
 }
 
 button {
@@ -74,9 +120,9 @@ select {
   font-size: 12px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(41, 193, 217, 0.15);
-  color: var(--accent);
-  border: 1px solid rgba(41, 193, 217, 0.4);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  border: 1px solid var(--border);
 }
 
 .nav {
@@ -96,8 +142,8 @@ select {
 }
 
 .nav a.active {
-  background: var(--surface-strong);
-  color: var(--text);
+  background: var(--secondary);
+  color: var(--foreground);
 }
 
 .grid {
@@ -130,8 +176,8 @@ select {
   border: none;
   border-radius: 999px;
   padding: 10px 18px;
-  background: var(--accent-strong);
-  color: #04161c;
+  background: var(--primary);
+  color: var(--primary-foreground);
   font-weight: 600;
   cursor: pointer;
 }
@@ -299,9 +345,9 @@ select {
 }
 
 .wizard-step.active .wizard-step-number {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
-  color: #04161c;
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .wizard-step-label {
@@ -380,8 +426,8 @@ select {
   display: inline-block;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(140, 242, 255, 0.15);
-  color: var(--accent);
+  background: var(--primary);
+  color: var(--primary-foreground);
   font-size: 12px;
   font-weight: 600;
 }
@@ -390,8 +436,8 @@ select {
   display: inline-block;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(143, 168, 107, 0.15);
-  color: var(--warning);
+  background: var(--secondary);
+  color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 600;
 }
@@ -436,13 +482,13 @@ select {
 }
 
 .position-side.buy {
-  background: rgba(140, 242, 255, 0.15);
-  color: var(--accent);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .position-side.sell {
-  background: rgba(243, 168, 107, 0.15);
-  color: var(--warning);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
 }
 
 .position-details,
@@ -455,7 +501,7 @@ select {
 }
 
 .pnl-positive {
-  color: var(--accent);
+  color: var(--primary);
   font-weight: 600;
 }
 
@@ -472,13 +518,13 @@ select {
 }
 
 .order-status-pending {
-  background: rgba(143, 168, 107, 0.15);
-  color: var(--warning);
+  background: var(--secondary);
+  color: var(--muted-foreground);
 }
 
 .order-status-filled {
-  background: rgba(140, 242, 255, 0.15);
-  color: var(--accent);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .order-status-cancelled {
@@ -518,12 +564,13 @@ select {
 
 .transaction-link {
   font-size: 12px;
-  color: var(--accent);
+  color: var(--primary);
   text-decoration: underline;
 }
 
 .transaction-link:hover {
-  color: var(--accent-strong);
+  color: var(--primary);
+  opacity: 0.9;
 }
 
 .transaction-block {
@@ -554,13 +601,13 @@ select {
 }
 
 .delta-side-buy {
-  background: rgba(140, 242, 255, 0.15);
-  color: var(--accent);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 
 .delta-side-sell {
-  background: rgba(243, 168, 107, 0.15);
-  color: var(--warning);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
 }
 
 .delta-amount {
@@ -807,8 +854,8 @@ select {
 }
 
 .deposit-refresh-btn:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .deposit-refresh-btn:disabled {
@@ -868,8 +915,8 @@ select {
 }
 
 .fund-wallet-refresh:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .fund-wallet-refresh:disabled {
@@ -979,10 +1026,10 @@ select {
   align-items: center;
   gap: 8px;
   padding: 10px 16px;
-  background: rgba(140, 242, 255, 0.1);
-  border: 1px solid rgba(140, 242, 255, 0.3);
+  background: var(--secondary);
+  border: 1px solid var(--border);
   border-radius: 999px;
-  color: var(--accent);
+  color: var(--foreground);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -990,8 +1037,40 @@ select {
 }
 
 .deposit-btn:hover {
-  background: rgba(140, 242, 255, 0.15);
-  border-color: var(--accent);
+  background: var(--secondary);
+  border-color: var(--input);
+}
+
+/* Settings wallet external links */
+.wallet-external-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wallet-external-links li {
+  margin: 0;
+}
+
+.wallet-external-links a {
+  color: var(--primary);
+  font-size: 14px;
+  text-decoration: none;
+  transition: color 0.15s;
+}
+
+.wallet-external-links a:hover {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+
+.wallet-external-links a[href="#"] {
+  color: var(--muted);
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 /* Responsive */
@@ -1039,5 +1118,89 @@ select {
 
   .fund-wallet-container {
     padding: 20px;
+  }
+}
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
   }
 }

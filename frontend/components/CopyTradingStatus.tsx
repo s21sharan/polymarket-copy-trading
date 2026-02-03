@@ -3,6 +3,8 @@
 import usePortfolio from "../hooks/usePortfolio";
 import { getLeaders, type Leader } from "../lib/api";
 import { useState, useEffect } from "react";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 
 interface CopyTradingStatusProps {
   relationshipId?: string;
@@ -16,7 +18,6 @@ export default function CopyTradingStatus({ relationshipId }: CopyTradingStatusP
     const loadLeader = async () => {
       try {
         const leaders = await getLeaders();
-        // TODO: Get actual leader from relationship
         if (leaders.length > 0) {
           setLeader(leaders[0]);
         }
@@ -32,20 +33,24 @@ export default function CopyTradingStatus({ relationshipId }: CopyTradingStatusP
   }
 
   return (
-    <div className="card">
-      <h2>Copy Trading Status</h2>
-      <div className="status-line">
-        <span>Status</span>
-        <span className={portfolio.active ? "status-active" : "status-inactive"}>
-          {portfolio.active ? "Active" : "Paused"}
-        </span>
-      </div>
-      {leader && (
-        <div className="status-line">
-          <span>Following</span>
-          <span>{leader.display_name || "Trader"}</span>
+    <Card>
+      <CardHeader>
+        <h2 className="font-semibold">Copy Trading Status</h2>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        <div className="flex justify-between items-center text-sm">
+          <span className="text-muted-foreground">Status</span>
+          <Badge variant={portfolio.active ? "default" : "secondary"}>
+            {portfolio.active ? "Active" : "Paused"}
+          </Badge>
         </div>
-      )}
-    </div>
+        {leader && (
+          <div className="flex justify-between items-center text-sm">
+            <span className="text-muted-foreground">Following</span>
+            <span>{leader.display_name || "Trader"}</span>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
