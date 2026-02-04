@@ -211,7 +211,7 @@ mod tests {
                     size: Decimal::from_str(size).unwrap(),
                 })
                 .collect(),
-            timestamp: 1700000000000000, // microseconds
+            timestamp: 1700000000000, // milliseconds (Polymarket format)
             hash: None,
         }
     }

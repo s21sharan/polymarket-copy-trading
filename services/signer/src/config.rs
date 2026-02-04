@@ -25,13 +25,17 @@ impl Config {
     /// - `ENCRYPTION_KEY`: 32-byte encryption key (hex-encoded, 64 hex chars)
     ///   If not provided, private keys cannot be encrypted/decrypted.
     pub fn from_env() -> Result<Self> {
-        let database_url = env::var("DATABASE_URL")
+        let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| SignerServiceError::Config("DATABASE_URL is required".to_string()))?;
+        if database_url.contains(":6543") {
+            database_url = database_url.replace(":6543", ":5432");
+        }
 
         let encryption_key = env::var("ENCRYPTION_KEY")
             .ok()
             .and_then(|hex_key| {
-                hex::decode(hex_key)
+                let hex_trimmed = hex_key.strip_prefix("0x").unwrap_or(&hex_key);
+                hex::decode(hex_trimmed)
                     .ok()
                     .filter(|key| key.len() == 32)
             });

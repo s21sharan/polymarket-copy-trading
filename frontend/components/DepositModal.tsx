@@ -23,7 +23,7 @@ interface DepositModalProps {
 
 export default function DepositModal({ isOpen, onClose }: DepositModalProps) {
   const { safeAddress } = useWallet();
-  const { balance, isLoading: balanceLoading, refresh } = useUsdcBalance(safeAddress);
+  const { balance, isLoading: balanceLoading, error: balanceError, refresh } = useUsdcBalance(safeAddress);
   const [copied, setCopied] = useState(false);
   const [cardLoading, setCardLoading] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
@@ -73,95 +73,84 @@ export default function DepositModal({ isOpen, onClose }: DepositModalProps) {
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-md bg-[#141414] border-[#262626] text-[#fafafa]">
-        <DialogHeader>
-          <DialogTitle className="text-[#fafafa] font-semibold text-lg">Deposit</DialogTitle>
-          <p className="text-[#737373] text-sm mt-1">
-            Balance: {balanceLoading ? "—" : `$${balance}`}
+      <DialogContent className="max-w-md bg-[#141414] border-[#262626] text-[#fafafa] p-4 gap-3 max-h-[90vh] overflow-y-auto">
+        <DialogHeader className="gap-1 pr-8">
+          <DialogTitle className="text-[#fafafa] font-semibold text-base">Deposit</DialogTitle>
+          <p className="text-[#737373] text-xs">Balance</p>
+          <p className="text-[#fafafa] text-xl font-semibold tabular-nums -mt-0.5">
+            {balanceLoading ? "—" : `$${balance}`}
           </p>
+          {balanceError && (
+            <p className="text-[#ef4444] text-xs">{balanceError}</p>
+          )}
+          {!balanceLoading && !balanceError && balance === "0.00" && (
+            <p className="text-[#a3a3a3] text-xs">Send USDC on Polygon to the address below.</p>
+          )}
         </DialogHeader>
 
-        <div className="grid grid-cols-2 gap-3 py-2">
-          <div>
-            <p className="text-[#737373] text-xs mb-1">Token</p>
-            <div className="flex items-center gap-2 rounded-lg border border-[#262626] bg-[#0a0a0a] px-3 py-2 text-sm text-[#fafafa]">
-              <span className="size-5 rounded-full bg-[#2775CA] flex items-center justify-center text-white text-xs font-bold">$</span>
-              USDC
-            </div>
-          </div>
-          <div>
-            <p className="text-[#737373] text-xs mb-1">Network</p>
-            <div className="flex items-center gap-2 rounded-lg border border-[#262626] bg-[#0a0a0a] px-3 py-2 text-sm text-[#fafafa]">
-              <span className="size-5 rounded-full bg-[#8247E5]" />
-              Polygon
-            </div>
-          </div>
+        <div className="flex items-center gap-2 text-xs text-[#737373]">
+          <span className="flex items-center gap-1.5 rounded border border-[#262626] bg-[#0a0a0a] px-2 py-1">
+            <span className="size-4 rounded-full bg-[#2775CA] flex items-center justify-center text-white text-[10px] font-bold">$</span>
+            USDC
+          </span>
+          <span className="flex items-center gap-1.5 rounded border border-[#262626] bg-[#0a0a0a] px-2 py-1">
+            <span className="size-4 rounded-full bg-[#8247E5]" /> Polygon
+          </span>
         </div>
 
-        <div className="flex justify-center rounded-xl border border-[#262626] bg-[#0a0a0a] p-4">
+        <div className="flex justify-center rounded-lg border border-[#262626] bg-[#0a0a0a] p-3">
           {depositPageUrl ? (
             <QRCodeSVG
               value={depositPageUrl}
-              size={180}
+              size={120}
               level="M"
               bgColor="transparent"
               fgColor="#fafafa"
               imageSettings={{
                 src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%238247E5'/%3E%3Cpath d='M12 7l4 5-4 5-4-5z' fill='white'/%3E%3C/svg%3E",
-                height: 32,
-                width: 32,
+                height: 24,
+                width: 24,
                 excavate: true,
               }}
             />
           ) : (
-            <p className="text-[#737373] text-sm py-8">No wallet connected</p>
+            <p className="text-[#737373] text-xs py-4">No wallet connected</p>
           )}
         </div>
-        <p className="text-[#737373] text-xs text-center">
-          Scan to open deposit page · Pay with card or send USDC
-        </p>
 
-        <div>
-          <p className="text-[#a3a3a3] text-xs font-medium mb-2">Deposit address</p>
-          <div className="rounded-lg border border-[#262626] overflow-hidden bg-[#0a0a0a]">
-            <p className="p-3 font-mono text-xs break-all text-[#fafafa]">
-              {safeAddress || "Not connected"}
-            </p>
-            <button
-              type="button"
-              onClick={copyAddress}
-              disabled={!safeAddress}
-              className="w-full py-3 border-t border-[#262626] text-[#22c55e] font-medium text-sm hover:bg-[#141414] transition-colors disabled:opacity-50 disabled:pointer-events-none"
-            >
-              {copied ? "Copied" : "Copy address"}
-            </button>
-          </div>
+        <div className="rounded-lg border border-[#262626] overflow-hidden bg-[#0a0a0a]">
+          <p className="px-2.5 py-2 font-mono text-[11px] break-all text-[#fafafa] leading-tight">
+            {safeAddress || "Not connected"}
+          </p>
+          <button
+            type="button"
+            onClick={copyAddress}
+            disabled={!safeAddress}
+            className="w-full py-2 border-t border-[#262626] text-[#22c55e] font-medium text-xs hover:bg-[#141414] transition-colors disabled:opacity-50 disabled:pointer-events-none"
+          >
+            {copied ? "Copied" : "Copy address"}
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={payWithCard}
-          disabled={!safeAddress || cardLoading}
-          className="w-full h-11 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none"
-        >
-          {cardLoading ? "Opening…" : "Buy with card"}
-        </button>
-        {cardError && (
-          <p className="text-[#ef4444] text-xs text-center">{cardError}</p>
-        )}
-
-        <p className="text-[#737373] text-xs">
-          Send only USDC on Polygon to this address.
-        </p>
-
-        <button
-          type="button"
-          onClick={refresh}
-          disabled={balanceLoading}
-          className="w-full h-11 rounded-full border border-[#404040] text-[#fafafa] font-medium text-sm hover:bg-[#262626] transition-colors disabled:opacity-50"
-        >
-          {balanceLoading ? "Refreshing…" : "Refresh balance"}
-        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={payWithCard}
+            disabled={!safeAddress || cardLoading}
+            className="h-10 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none"
+          >
+            {cardLoading ? "…" : "Buy with card"}
+          </button>
+          <button
+            type="button"
+            onClick={refresh}
+            disabled={balanceLoading}
+            className="h-10 rounded-full border border-[#404040] text-[#fafafa] font-medium text-sm hover:bg-[#262626] transition-colors disabled:opacity-50"
+          >
+            {balanceLoading ? "…" : "Refresh"}
+          </button>
+        </div>
+        {cardError && <p className="text-[#ef4444] text-xs text-center -mt-1">{cardError}</p>}
       </DialogContent>
     </Dialog>
   );

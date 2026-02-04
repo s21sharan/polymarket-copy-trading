@@ -57,7 +57,8 @@ fn main() {
     // Get or generate encryption key
     let encryption_key = match env::var("ENCRYPTION_KEY") {
         Ok(key_hex) => {
-            let key_bytes = hex::decode(&key_hex).expect("ENCRYPTION_KEY must be valid hex");
+            let hex_trimmed = key_hex.strip_prefix("0x").unwrap_or(&key_hex);
+            let key_bytes = hex::decode(hex_trimmed).expect("ENCRYPTION_KEY must be valid hex");
             if key_bytes.len() != 32 {
                 panic!("ENCRYPTION_KEY must be 64 hex chars (32 bytes)");
             }

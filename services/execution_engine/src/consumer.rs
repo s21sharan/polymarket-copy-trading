@@ -184,6 +184,10 @@ async fn process_plan(
         "Processing rebalance plan"
     );
 
+    let mut with_book = 0usize;
+    let mut risk_rejected = 0usize;
+    let mut intents_published = 0usize;
+
     // Process each target
     for target in &plan.targets {
         // Get book cache
@@ -197,6 +201,7 @@ async fn process_plan(
                 continue;
             }
         };
+        with_book += 1;
 
         // Convert outcome string to Outcome enum
         let outcome = match target.outcome.as_str() {
@@ -244,6 +249,7 @@ async fn process_plan(
                 // Publish order intent
                 match redis_ops::publish_order_intent(redis_conn, &intent).await {
                     Ok(stream_id) => {
+                        intents_published += 1;
                         tracing::info!(
                             client_order_id = %intent.client_order_id,
                             plan_id = %plan_id,
@@ -264,6 +270,7 @@ async fn process_plan(
                 }
             }
             risk::RiskCheckResult::Rejected { reason } => {
+                risk_rejected += 1;
                 tracing::warn!(
                     plan_id = %plan_id,
                     relationship_id = %relationship_id,
@@ -275,6 +282,16 @@ async fn process_plan(
             }
         }
     }
+
+    let missing_book = plan.targets.len().saturating_sub(with_book);
+    tracing::info!(
+        plan_id = %plan_id,
+        targets_with_book = with_book,
+        missing_book = missing_book,
+        risk_rejected = risk_rejected,
+        intents_published = intents_published,
+        "Plan processed"
+    );
 
     Ok(())
 }

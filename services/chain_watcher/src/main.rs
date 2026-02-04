@@ -10,10 +10,22 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 use tracing_subscriber::EnvFilter;
 
+use chain::ChainError;
 use chain_watcher::{
     catchup, config::Config, db, leader_cache::LeaderCache, polymarket_api::PolymarketClient,
     redis_ops, watcher, ChainWatcherError,
 };
+
+/// True if the error indicates the RPC has pruned history and can't serve old blocks.
+fn is_history_pruned_error(e: &ChainWatcherError) -> bool {
+    let ChainWatcherError::Rpc(chain_err) = e else {
+        return false;
+    };
+    let ChainError::Rpc { code, message } = chain_err else {
+        return false;
+    };
+    *code == -32701 || message.to_lowercase().contains("pruned")
+}
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -38,8 +50,7 @@ async fn main() -> anyhow::Result<()> {
         "Configuration loaded"
     );
 
-    // Initialize database pool
-    // Disable statement caching for PgBouncer compatibility (Supabase uses transaction mode)
+    // Initialize database pool (statement cache disabled for PgBouncer compatibility)
     let connect_options = PgConnectOptions::from_str(&config.database_url)?
         .statement_cache_capacity(0);
     let db_pool = Arc::new(
@@ -98,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
     if last_processed_block < current_block {
         tracing::info!("Running catch-up for missed blocks");
 
-        catchup::run_catchup(
+        if let Err(e) = catchup::run_catchup(
             &config,
             db_pool.clone(),
             &mut redis_conn,
@@ -108,7 +119,21 @@ async fn main() -> anyhow::Result<()> {
             last_processed_block,
             current_block,
         )
-        .await?;
+        .await
+        {
+            // RPCs with pruned history (e.g. free public nodes) can't serve old blocks.
+            // Advance cursor and continue with live watcher only.
+            if is_history_pruned_error(&e) {
+                tracing::warn!(
+                    error = %e,
+                    current_block = current_block,
+                    "Catch-up failed: RPC does not support full history (pruned). Advancing cursor and continuing with live watcher only."
+                );
+                db::set_catchup_cursor(&db_pool, current_block).await?;
+            } else {
+                return Err(e.into());
+            }
+        }
     }
 
     // Setup graceful shutdown

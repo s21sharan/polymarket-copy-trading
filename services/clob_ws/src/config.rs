@@ -37,8 +37,11 @@ impl Config {
         let redis_url = env::var("REDIS_URL")
             .map_err(|_| "REDIS_URL environment variable is required")?;
 
-        let database_url = env::var("DATABASE_URL")
+        let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| "DATABASE_URL environment variable is required")?;
+        if database_url.contains(":6543") {
+            database_url = database_url.replace(":6543", ":5432");
+        }
 
         Ok(Config {
             ws_config,

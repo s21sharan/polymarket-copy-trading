@@ -37,13 +37,15 @@ pub async fn load_active_leaders(pool: &PgPool) -> Result<Vec<LeaderRecord>> {
     Ok(leaders)
 }
 
-/// Get the last processed block number from leader_deltas.
-/// Returns 0 if no deltas have been processed.
+/// Get the last processed block number: max of leader_deltas and chain_watcher_cursor.
+/// The cursor is advanced when catch-up is skipped (e.g. RPC has pruned history).
 pub async fn get_last_processed_block(pool: &PgPool) -> Result<u64> {
     let row = sqlx::query(
         r#"
-        SELECT COALESCE(MAX(block_number), 0) as last_block
-        FROM leader_deltas
+        SELECT GREATEST(
+          COALESCE((SELECT MAX(block_number) FROM leader_deltas), 0),
+          COALESCE((SELECT block_number FROM chain_watcher_cursor WHERE id = 1), 0)
+        ) as last_block
         "#,
     )
     .fetch_one(pool)
@@ -51,6 +53,19 @@ pub async fn get_last_processed_block(pool: &PgPool) -> Result<u64> {
 
     let last_block: i64 = row.get("last_block");
     Ok(last_block as u64)
+}
+
+/// Advance the catch-up cursor so we don't retry blocks the RPC can't serve (e.g. pruned history).
+pub async fn set_catchup_cursor(pool: &PgPool, block_number: u64) -> Result<()> {
+    sqlx::query(
+        r#"
+        UPDATE chain_watcher_cursor SET block_number = $1, updated_at = now() WHERE id = 1
+        "#,
+    )
+    .bind(block_number as i64)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Check if a delta has already been processed (for deduplication).

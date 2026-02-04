@@ -1,7 +1,7 @@
 //! Request handlers for the API endpoints.
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     response::Json,
 };
 use chrono::{Duration, Utc};
@@ -16,8 +16,9 @@ use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
     ActivateRelationshipRequest, CreateMagicSessionRequest, CreateMagicSessionResponse,
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
-    CreateSessionKeyResponse, LeaderDeltaResponse, LeaderResponse, RelationshipStatusResponse,
-    SessionKeyPolicyResponse,
+    CreateSessionKeyResponse, DeleteRelationshipQuery, LeaderDeltaResponse, LeaderResponse,
+    ListRelationshipsQuery, RelationshipDetail, RelationshipListItem, RelationshipStatusResponse,
+    SessionKeyPolicyResponse, UpdateRelationshipRequest,
 };
 use signing::{compute_policy_hash, SessionKeyPolicy};
 
@@ -37,11 +38,18 @@ pub async fn get_leader_deltas(
     Ok(Json(deltas))
 }
 
-/// Create a copy relationship.
+/// Create a copy relationship. Requires session_key_id and verifies session key on-chain before creating.
 pub async fn create_relationship(
     State(pool): State<PgPool>,
     Json(req): Json<CreateRelationshipRequest>,
 ) -> Result<Json<CreateRelationshipResponse>> {
+    // Require session key so we only create after on-chain authorization
+    let session_key_id = req.session_key_id.ok_or_else(|| {
+        ApiError::Validation(
+            "session_key_id is required. Create a session key, authorize it on-chain, then create the relationship.".to_string(),
+        )
+    })?;
+
     // Validate inputs
     if req.allocation_usdc <= Decimal::ZERO {
         return Err(ApiError::Validation(
@@ -64,12 +72,32 @@ pub async fn create_relationship(
         ));
     }
 
+    // Session key must belong to the same follower wallet
+    let key_wallet = db::get_wallet_address_for_session_key(&pool, session_key_id).await?;
+    let req_wallet = req.follower_wallet.trim().to_lowercase();
+    let key_wallet_norm = key_wallet.trim().to_lowercase();
+    if req_wallet != key_wallet_norm {
+        return Err(ApiError::Validation(
+            "session_key_id does not belong to follower_wallet".to_string(),
+        ));
+    }
+
+    // Verify session key is authorized on-chain before creating the relationship
+    let (session_key_address, policy_hash) = db::get_session_key_details(&pool, session_key_id).await?;
+    let verifier = OnChainVerifier::from_env()
+        .map_err(|e| ApiError::Config(format!("Failed to create verifier: {}", e)))?;
+    verifier
+        .verify_session_key_authorization(
+            &req.follower_wallet,
+            &session_key_address,
+            &policy_hash,
+        )
+        .await?;
+
     // Get or create user
     let user_id = if let Some(email) = &req.user_email {
         db::get_user_or_create(&pool, email).await?
     } else {
-        // Create a user with a placeholder email if none provided
-        // In production, you might want to require email
         let placeholder_email = format!("user_{}@placeholder.local", Uuid::new_v4());
         db::get_user_or_create(&pool, &placeholder_email).await?
     };
@@ -81,13 +109,13 @@ pub async fn create_relationship(
     let auth_strategy = req
         .auth_strategy
         .clone()
-        .unwrap_or_else(|| "magic_safe".to_string());
+        .unwrap_or_else(|| "session_key".to_string());
     if auth_strategy != "magic_safe" && auth_strategy != "session_key" {
         return Err(ApiError::Validation(
             "auth_strategy must be 'magic_safe' or 'session_key'".to_string(),
         ));
     }
-    let session_key_required = auth_strategy != "magic_safe";
+    let session_key_required = true;
 
     // Create relationship
     let relationship_id = db::create_relationship(
@@ -106,6 +134,9 @@ pub async fn create_relationship(
         session_key_required,
     )
     .await?;
+
+    // Link the verified session key to the relationship
+    db::link_session_key_to_relationship(&pool, relationship_id, session_key_id).await?;
 
     Ok(Json(CreateRelationshipResponse {
         relationship_id,
@@ -139,16 +170,24 @@ pub async fn create_session_key(
     let expiry_days = req.expiry_days.unwrap_or(7);
     let valid_until = Utc::now() + Duration::days(expiry_days as i64);
 
-    // Get risk limits from relationship if provided
+    // Get risk limits from relationship or from request (when creating key before relationship)
     let (max_per_market, max_total, max_daily_loss) = if let Some(rel_id) = req.relationship_id {
         db::get_relationship_risk_limits(&pool, rel_id).await?
+    } else if let (Some(m), Some(t), Some(d)) = (
+        req.max_per_market_usdc,
+        req.max_total_exposure_usdc,
+        req.max_daily_loss_usdc,
+    ) {
+        if m <= Decimal::ZERO || t <= Decimal::ZERO || d <= Decimal::ZERO {
+            return Err(ApiError::Validation(
+                "max_per_market_usdc, max_total_exposure_usdc, max_daily_loss_usdc must be positive when creating key without a relationship".to_string(),
+            ));
+        }
+        (m, t, d)
     } else {
-        // Default values if no relationship provided
-        (
-            Decimal::from(100),
-            Decimal::from(1000),
-            Decimal::from(50),
-        )
+        return Err(ApiError::Validation(
+            "Either relationship_id or (max_per_market_usdc, max_total_exposure_usdc, max_daily_loss_usdc) must be provided".to_string(),
+        ));
     };
 
     // Build policy
@@ -192,7 +231,8 @@ pub async fn create_session_key(
 
     // Encrypt private key if encryption key is available
     let private_key_encrypted = if let Ok(encryption_key_hex) = std::env::var("ENCRYPTION_KEY") {
-        if let Ok(encryption_key) = hex::decode(encryption_key_hex) {
+        let hex_trimmed = encryption_key_hex.strip_prefix("0x").unwrap_or(&encryption_key_hex);
+        if let Ok(encryption_key) = hex::decode(hex_trimmed) {
             if encryption_key.len() == 32 {
                 use signer::encryption::encrypt_private_key;
                 match encrypt_private_key(&private_key_bytes, &encryption_key) {
@@ -447,6 +487,55 @@ pub async fn pause_relationship(
         "relationship_id": relationship_id,
         "status": "PAUSED"
     })))
+}
+
+/// Delete a relationship. Requires follower_wallet query param for ownership verification.
+pub async fn delete_relationship(
+    State(pool): State<PgPool>,
+    Path(relationship_id): Path<Uuid>,
+    Query(q): Query<DeleteRelationshipQuery>,
+) -> Result<Json<serde_json::Value>> {
+    let owner_address = db::get_follower_wallet_address_for_relationship(&pool, relationship_id).await?;
+    let requested = q.follower_wallet.trim().to_lowercase();
+    let owner_normalized = owner_address.trim().to_lowercase();
+    if requested != owner_normalized {
+        return Err(ApiError::Validation(
+            "follower_wallet does not match relationship owner".to_string(),
+        ));
+    }
+    db::delete_relationship(&pool, relationship_id).await?;
+    Ok(Json(json!({
+        "message": "Relationship deleted",
+        "relationship_id": relationship_id
+    })))
+}
+
+/// List relationships for a follower wallet.
+pub async fn list_relationships(
+    State(pool): State<PgPool>,
+    Query(q): Query<ListRelationshipsQuery>,
+) -> Result<Json<Vec<RelationshipListItem>>> {
+    let list = db::list_relationships_by_follower_wallet(&pool, &q.follower_wallet).await?;
+    Ok(Json(list))
+}
+
+/// Update a relationship (allocation and risk limits).
+pub async fn update_relationship(
+    State(pool): State<PgPool>,
+    Path(relationship_id): Path<Uuid>,
+    Json(req): Json<UpdateRelationshipRequest>,
+) -> Result<Json<RelationshipDetail>> {
+    let updated = db::update_relationship(
+        &pool,
+        relationship_id,
+        req.allocation_usdc,
+        req.max_per_market_usdc,
+        req.max_total_exposure_usdc,
+        req.max_daily_loss_usdc,
+        req.max_slippage_bps,
+    )
+    .await?;
+    Ok(Json(updated))
 }
 
 /// Get relationship status with recent plans and orders.

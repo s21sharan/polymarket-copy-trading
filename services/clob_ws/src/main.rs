@@ -92,16 +92,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 info!("WebSocket connected successfully");
                 reconnect_attempts = 0;
 
-                // Subscribe to market channel
-                // TODO: Get list of active tokens from database or configuration
-                // For now, we'll need to subscribe to tokens dynamically
-                // This is a placeholder - actual implementation should query active relationships
+                // Subscribe to market channel (tokens from leader_deltas + follower positions + open orders)
                 let active_tokens: Vec<String> = get_active_tokens(&db_clone).await
                     .unwrap_or_else(|e| {
                         warn!("Failed to get active tokens: {}, starting with empty subscription", e);
                         Vec::new()
                     });
 
+                info!("Active tokens to subscribe: {} (from leader deltas + follower positions + open orders)", active_tokens.len());
+                if active_tokens.is_empty() {
+                    warn!("No tokens to subscribe yet. Ensure you have an ACTIVE copy relationship and leader deltas have been processed. Will retry on next refresh (60s).");
+                }
+
+                let mut subscribed_tokens: Vec<String> = active_tokens.clone();
                 if !active_tokens.is_empty() {
                     if let Err(e) = client.subscribe_market(active_tokens.clone()).await {
                         error!("Failed to subscribe to market channel: {}", e);
@@ -114,6 +117,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         error!("Failed to subscribe to user channel: {}", e);
                     }
                 }
+
+                // Refresh subscription list periodically so we pick up new leader tokens after connect
+                let mut refresh_interval = tokio::time::interval(Duration::from_secs(60));
+                refresh_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                refresh_interval.tick().await; // fire immediately is a "just connected" tick, skip it
 
                 // Get message stream
                 let mut stream = match client.message_stream() {
@@ -136,6 +144,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             info!("Received shutdown signal");
                             let _ = client.disconnect().await;
                             return Ok(());
+                        }
+
+                        // Periodically refresh token list and re-subscribe if needed
+                        _ = refresh_interval.tick() => {
+                            match get_active_tokens(&db_clone).await {
+                                Ok(new_tokens) if !new_tokens.is_empty() => {
+                                    let new_set: std::collections::HashSet<_> = new_tokens.iter().cloned().collect();
+                                    let old_set: std::collections::HashSet<_> = subscribed_tokens.iter().cloned().collect();
+                                    if new_set != old_set {
+                                        info!("Refreshing subscription: {} tokens (was {})", new_tokens.len(), subscribed_tokens.len());
+                                        // Polymarket may limit assets per message; subscribe in batches of 25
+                                        const BATCH: usize = 25;
+                                        let mut ok = true;
+                                        for chunk in new_tokens.chunks(BATCH) {
+                                            if let Err(e) = client.subscribe_market(chunk.to_vec()).await {
+                                                error!("Subscribe market batch failed: {}", e);
+                                                ok = false;
+                                                break;
+                                            }
+                                        }
+                                        if ok {
+                                            for chunk in new_tokens.chunks(BATCH) {
+                                                let _ = client.subscribe_user(chunk.to_vec()).await;
+                                            }
+                                            subscribed_tokens = new_tokens;
+                                            info!("Re-subscribed to market channel for {} tokens", subscribed_tokens.len());
+                                        }
+                                    }
+                                }
+                                Ok(_) => { /* still empty, keep current */ }
+                                Err(e) => {
+                                    warn!("Refresh get_active_tokens failed: {}", e);
+                                }
+                            }
                         }
 
                         // Process incoming messages
@@ -197,25 +239,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Get list of active token IDs to subscribe to.
-/// 
-/// This queries the database for tokens that are actively being traded
-/// in copy relationships.
+///
+/// Includes:
+/// - Tokens from leader deltas (leaders we copy in active relationships)
+/// - Tokens in follower positions (balance > 0) for active relationships
+/// - Tokens in open orders (ACCEPTED / PARTIALLY_FILLED) for active relationships
 async fn get_active_tokens(db: &PgPool) -> Result<Vec<String>, sqlx::Error> {
-    // Query for unique token_ids from active relationships
-    // This is a simplified query - you may want to join with positions or orders
     let tokens: Vec<String> = sqlx::query_scalar(
         r#"
-        SELECT DISTINCT mt.token_id
-        FROM market_tokens mt
-        INNER JOIN positions p ON p.token_id = mt.token_id
-        INNER JOIN copy_relationships cr ON cr.status = 'ACTIVE'
-        WHERE p.balance > 0
-        UNION
-        SELECT DISTINCT o.token_id
-        FROM orders o
-        INNER JOIN copy_relationships cr ON cr.id = o.relationship_id
-        WHERE cr.status = 'ACTIVE'
-          AND o.status IN ('ACCEPTED', 'PARTIALLY_FILLED')
+        SELECT DISTINCT token_id FROM (
+          SELECT (elem->>'token_id')::text AS token_id
+          FROM leader_deltas ld
+          INNER JOIN copy_relationships cr ON cr.leader_id = ld.leader_id AND cr.status = 'ACTIVE'
+          CROSS JOIN LATERAL jsonb_array_elements(ld.payload->'deltas') AS elem
+          UNION
+          SELECT DISTINCT p.token_id
+          FROM positions p
+          INNER JOIN wallets w ON LOWER(TRIM(w.wallet_address)) = LOWER(TRIM(p.owner_wallet_addr))
+          INNER JOIN copy_relationships cr ON cr.follower_wallet_id = w.id
+          WHERE cr.status = 'ACTIVE' AND p.balance > 0
+          UNION
+          SELECT DISTINCT o.token_id
+          FROM orders o
+          INNER JOIN copy_relationships cr ON cr.id = o.relationship_id
+          WHERE cr.status = 'ACTIVE'
+            AND o.status IN ('ACCEPTED', 'PARTIALLY_FILLED')
+        ) sub
+        WHERE token_id IS NOT NULL AND token_id != ''
         "#
     )
     .fetch_all(db)

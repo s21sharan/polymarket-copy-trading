@@ -63,9 +63,13 @@ impl Config {
 
     fn from_env_inner() -> Result<Self> {
 
-        let database_url = env::var("DATABASE_URL").map_err(|_| {
+        let mut database_url = env::var("DATABASE_URL").map_err(|_| {
             ReconcilerError::ConfigError("DATABASE_URL environment variable is required".into())
         })?;
+        // Use session pooler (5432) not transaction pooler (6543) for PgBouncer compatibility
+        if database_url.contains(":6543") {
+            database_url = database_url.replace(":6543", ":5432");
+        }
 
         let redis_url = env::var("REDIS_URL").map_err(|_| {
             ReconcilerError::ConfigError("REDIS_URL environment variable is required".into())

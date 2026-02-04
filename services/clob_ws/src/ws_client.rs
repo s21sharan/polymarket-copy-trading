@@ -102,6 +102,10 @@ impl ClobWsClient for RealClobWsClient {
         *state = WsConnectionState::Disconnected;
         drop(state);
 
+        // Clear so next connect sends initial {"type": "market", "assets_ids": [...]}
+        self.subscribed_market_tokens.lock().await.clear();
+        self.subscribed_user_tokens.lock().await.clear();
+
         let mut stream_guard = self.stream.lock().await;
         if let Some(mut stream) = stream_guard.take() {
             stream.close(None).await
@@ -117,13 +121,17 @@ impl ClobWsClient for RealClobWsClient {
             return Err(ClobError::Connection("Not connected".to_string()));
         }
 
-        let subscribe_msg = WsOutgoingMessage::Subscribe(
-            clob::WsSubscribeRequest::market(token_ids.clone())
-        );
+        let subscribed = self.subscribed_market_tokens.lock().await;
+        let is_initial = subscribed.is_empty();
+        drop(subscribed);
 
-        self.send_message(subscribe_msg).await?;
+        let msg = if is_initial {
+            WsOutgoingMessage::InitialMarket(clob::WsInitialMarketRequest::new(token_ids.clone()))
+        } else {
+            WsOutgoingMessage::Subscribe(clob::WsSubscribeRequest::market(token_ids.clone()))
+        };
+        self.send_message(msg).await?;
 
-        // Track subscribed tokens
         let mut subscribed = self.subscribed_market_tokens.lock().await;
         subscribed.extend(token_ids);
         subscribed.dedup();
@@ -191,14 +199,31 @@ impl ClobWsClient for RealClobWsClient {
                 if let Some(ref mut ws_stream) = *stream_guard {
                     match ws_stream.next().await {
                         Some(Ok(Message::Text(text))) => {
-                            match serde_json::from_str::<WsMessage>(&text) {
-                                Ok(msg) => {
-                                    debug!("Received WebSocket message: {:?}", msg);
-                                    Some((Ok(msg), ()))
+                            // Polymarket may send non-JSON (e.g. "INVALID OPERATION") or messages without event_type (e.g. []).
+                            // Only treat as fatal when we have valid JSON that looks like an event but fails to parse.
+                            match serde_json::from_str::<serde_json::Value>(&text) {
+                                Ok(serde_json::Value::Array(_)) => {
+                                    debug!("Ignoring server message (array without event_type)");
+                                    Some((Ok(WsMessage::Heartbeat), ()))
                                 }
-                                Err(e) => {
-                                    warn!("Failed to parse WebSocket message: {} - {}", e, text);
-                                    Some((Err(ClobError::Parse(format!("Parse error: {}", e))), ()))
+                                Ok(serde_json::Value::Object(ref o)) if !o.contains_key("event_type") => {
+                                    debug!("Ignoring server message (object without event_type): {}", text);
+                                    Some((Ok(WsMessage::Heartbeat), ()))
+                                }
+                                Ok(_) => match serde_json::from_str::<WsMessage>(&text) {
+                                    Ok(msg) => {
+                                        debug!("Received WebSocket message: {:?}", msg);
+                                        Some((Ok(msg), ()))
+                                    }
+                                    Err(e) => {
+                                        warn!("Failed to parse WebSocket message: {} - {}", e, text);
+                                        Some((Err(ClobError::Parse(format!("Parse error: {}", e))), ()))
+                                    }
+                                },
+                                Err(_) => {
+                                    // Non-JSON text (e.g. "INVALID OPERATION") - log and continue
+                                    warn!("Server sent non-JSON text (ignoring): {}", text);
+                                    Some((Ok(WsMessage::Heartbeat), ()))
                                 }
                             }
                         }

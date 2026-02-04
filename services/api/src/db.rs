@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{ApiError, Result};
 use crate::types::{
     LeaderDeltaResponse, LeaderResponse, OrderSummary, PlanSummary, RelationshipDetail,
-    RelationshipStatusResponse,
+    RelationshipListItem, RelationshipStatusResponse,
 };
 
 /// Get all active leaders.
@@ -329,6 +329,132 @@ pub async fn get_relationship(pool: &PgPool, relationship_id: Uuid) -> Result<Re
     })
 }
 
+/// List relationships for a follower wallet (by Safe address).
+pub async fn list_relationships_by_follower_wallet(
+    pool: &PgPool,
+    follower_wallet: &str,
+) -> Result<Vec<RelationshipListItem>> {
+    let Some(wallet_id): Option<Uuid> = sqlx::query_scalar(
+        r#"
+        SELECT id FROM wallets
+        WHERE chain = 'polygon' AND LOWER(wallet_address) = LOWER($1)
+        "#,
+    )
+    .bind(follower_wallet)
+    .fetch_optional(pool)
+    .await? else {
+        return Ok(vec![]);
+    };
+
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            cr.id,
+            cr.leader_id,
+            l.display_name as leader_display_name,
+            l.leader_proxy_addr,
+            cr.status::text as status,
+            cr.allocation_usdc::text as allocation_usdc,
+            cr.max_per_market_usdc::text as max_per_market_usdc,
+            cr.max_total_exposure_usdc::text as max_total_exposure_usdc,
+            cr.max_daily_loss_usdc::text as max_daily_loss_usdc,
+            cr.max_slippage_bps,
+            cr.session_key_id,
+            cr.created_at,
+            cr.updated_at
+        FROM copy_relationships cr
+        JOIN leaders l ON l.id = cr.leader_id
+        WHERE cr.follower_wallet_id = $1
+        ORDER BY cr.updated_at DESC
+        "#,
+    )
+    .bind(wallet_id)
+    .fetch_all(pool)
+    .await?;
+
+    let items = rows
+        .into_iter()
+        .map(|row| {
+            Ok(RelationshipListItem {
+                id: row.get("id"),
+                leader_id: row.get("leader_id"),
+                leader_display_name: row.get("leader_display_name"),
+                leader_proxy_addr: row.get("leader_proxy_addr"),
+                status: row.get("status"),
+                allocation_usdc: Decimal::from_str(&row.get::<String, _>("allocation_usdc"))
+                    .map_err(|e| ApiError::Internal(format!("Invalid allocation_usdc: {}", e)))?,
+                max_per_market_usdc: Decimal::from_str(&row.get::<String, _>("max_per_market_usdc"))
+                    .map_err(|e| ApiError::Internal(format!("Invalid max_per_market_usdc: {}", e)))?,
+                max_total_exposure_usdc: Decimal::from_str(
+                    &row.get::<String, _>("max_total_exposure_usdc"),
+                )
+                .map_err(|e| ApiError::Internal(format!("Invalid max_total_exposure_usdc: {}", e)))?,
+                max_daily_loss_usdc: Decimal::from_str(&row.get::<String, _>("max_daily_loss_usdc"))
+                    .map_err(|e| ApiError::Internal(format!("Invalid max_daily_loss_usdc: {}", e)))?,
+                max_slippage_bps: row.get("max_slippage_bps"),
+                session_key_id: row.get("session_key_id"),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(items)
+}
+
+/// Update relationship editable fields (allocation and risk limits).
+pub async fn update_relationship(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    allocation_usdc: Option<Decimal>,
+    max_per_market_usdc: Option<Decimal>,
+    max_total_exposure_usdc: Option<Decimal>,
+    max_daily_loss_usdc: Option<Decimal>,
+    max_slippage_bps: Option<i32>,
+) -> Result<RelationshipDetail> {
+    // Build dynamic update: only set provided fields
+    let rel = get_relationship(pool, relationship_id).await?;
+    let allocation = allocation_usdc.unwrap_or(rel.allocation_usdc);
+    let max_per_market = max_per_market_usdc.unwrap_or(rel.max_per_market_usdc);
+    let max_total = max_total_exposure_usdc.unwrap_or(rel.max_total_exposure_usdc);
+    let max_daily = max_daily_loss_usdc.unwrap_or(rel.max_daily_loss_usdc);
+    let slippage = max_slippage_bps.unwrap_or(rel.max_slippage_bps);
+
+    if allocation <= Decimal::ZERO {
+        return Err(ApiError::Validation(
+            "allocation_usdc must be greater than zero".to_string(),
+        ));
+    }
+    if max_per_market <= Decimal::ZERO || max_total <= Decimal::ZERO || max_daily <= Decimal::ZERO {
+        return Err(ApiError::Validation(
+            "risk limits must be greater than zero".to_string(),
+        ));
+    }
+
+    sqlx::query(
+        r#"
+        UPDATE copy_relationships
+        SET allocation_usdc = $1::numeric,
+            max_per_market_usdc = $2::numeric,
+            max_total_exposure_usdc = $3::numeric,
+            max_daily_loss_usdc = $4::numeric,
+            max_slippage_bps = $5,
+            updated_at = now()
+        WHERE id = $6
+        "#,
+    )
+    .bind(allocation.to_string())
+    .bind(max_per_market.to_string())
+    .bind(max_total.to_string())
+    .bind(max_daily.to_string())
+    .bind(slippage)
+    .bind(relationship_id)
+    .execute(pool)
+    .await?;
+
+    get_relationship(pool, relationship_id).await
+}
+
 /// Update relationship status.
 pub async fn update_relationship_status(
     pool: &PgPool,
@@ -343,6 +469,28 @@ pub async fn update_relationship_status(
         "#,
     )
     .bind(status)
+    .bind(relationship_id)
+    .execute(pool)
+    .await?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound(format!(
+            "Relationship {} not found",
+            relationship_id
+        )));
+    }
+
+    Ok(())
+}
+
+/// Delete a copy relationship (caller must verify ownership first).
+pub async fn delete_relationship(pool: &PgPool, relationship_id: Uuid) -> Result<()> {
+    let result = sqlx::query(
+        r#"
+        DELETE FROM copy_relationships
+        WHERE id = $1
+        "#,
+    )
     .bind(relationship_id)
     .execute(pool)
     .await?;
@@ -631,7 +779,7 @@ pub async fn get_relationship_risk_limits(
     Ok((max_per_market, max_total, max_daily_loss))
 }
 
-/// Get session key details by ID.
+/// Get session key details by ID (public_key, policy_hash).
 pub async fn get_session_key_details(
     pool: &PgPool,
     session_key_id: Uuid,
@@ -657,6 +805,30 @@ pub async fn get_session_key_details(
     let policy_hash: String = row.get("policy_hash");
 
     Ok((public_key, policy_hash))
+}
+
+/// Get follower wallet address for a session key (for ownership checks).
+pub async fn get_wallet_address_for_session_key(
+    pool: &PgPool,
+    session_key_id: Uuid,
+) -> Result<String> {
+    let row = sqlx::query(
+        r#"
+        SELECT w.wallet_address
+        FROM session_keys sk
+        JOIN wallets w ON w.id = sk.follower_wallet_id
+        WHERE sk.id = $1
+        "#,
+    )
+    .bind(session_key_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Session key {} not found", session_key_id))
+    })?;
+
+    Ok(row.get("wallet_address"))
 }
 
 /// Get follower wallet address for a relationship.

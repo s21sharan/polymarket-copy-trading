@@ -10,11 +10,11 @@ import {
 } from "../lib/api";
 
 interface RelationshipSetupProps {
-  sessionKeyId?: string;
-  sessionKeyAuthorized?: boolean;
+  /** Required: session key must be created and authorized on-chain before creating a relationship. */
+  sessionKeyId: string | null;
+  sessionKeyAuthorized: boolean;
   onRelationshipCreated?: (relationshipId: string) => void;
   onRelationshipActivated?: () => void;
-  onCreateSessionKey?: (relationshipId: string) => Promise<void>;
 }
 
 const inputClass =
@@ -23,10 +23,9 @@ const labelClass = "block text-[#a3a3a3] text-xs font-medium mb-1.5";
 
 export default function RelationshipSetup({
   sessionKeyId,
-  sessionKeyAuthorized = false,
+  sessionKeyAuthorized,
   onRelationshipCreated,
   onRelationshipActivated,
-  onCreateSessionKey,
 }: RelationshipSetupProps) {
   const { safeAddress } = useWallet();
   const [leaders, setLeaders] = useState<Leader[]>([]);
@@ -60,6 +59,10 @@ export default function RelationshipSetup({
       setError("Wallet not connected");
       return;
     }
+    if (!sessionKeyId) {
+      setError("Session key is required. Create and authorize a session key first.");
+      return;
+    }
     if (!selectedLeaderId) {
       setError("Please select a leader");
       return;
@@ -75,18 +78,18 @@ export default function RelationshipSetup({
         max_total_exposure_usdc: parseFloat(maxExposure),
         max_daily_loss_usdc: parseFloat(maxDailyLoss),
         max_slippage_bps: parseInt(maxSlippage),
+        session_key_id: sessionKeyId,
       });
       setRelationshipId(result.relationship_id);
       onRelationshipCreated?.(result.relationship_id);
-      if (!sessionKeyId && onCreateSessionKey) {
-        await onCreateSessionKey(result.relationship_id);
-      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create relationship");
     } finally {
       setIsCreating(false);
     }
   };
+
+  const canCreateRelationship = Boolean(sessionKeyId && sessionKeyAuthorized && selectedLeaderId);
 
   const handleActivateRelationship = async () => {
     if (!relationshipId) {
@@ -157,11 +160,14 @@ export default function RelationshipSetup({
         <input id="maxDailyLoss" type="number" placeholder="50" value={maxDailyLoss} onChange={(e) => setMaxDailyLoss(e.target.value)} disabled={isCreating || isActivating} className={inputClass} />
       </div>
 
+      {!sessionKeyAuthorized && (
+        <p className="text-[#f59e0b] text-xs">Authorize your session key on-chain (step above) before creating the relationship.</p>
+      )}
       <div className="flex flex-wrap gap-3 pt-2">
         <button
           type="button"
           onClick={handleCreateRelationship}
-          disabled={isCreating || isActivating || !selectedLeaderId}
+          disabled={isCreating || isActivating || !canCreateRelationship}
           className="h-11 px-5 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none"
         >
           {isCreating ? "Creating…" : "Create relationship"}
@@ -185,6 +191,9 @@ export default function RelationshipSetup({
             <span className="text-[#f59e0b] ml-1">· Authorize session key before activating</span>
           )}
         </p>
+      )}
+      {!sessionKeyId && (
+        <p className="text-[#737373] text-xs">Create and authorize a session key in the steps above first.</p>
       )}
     </section>
   );

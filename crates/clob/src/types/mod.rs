@@ -10,5 +10,5 @@ pub use messages::{FillEventV1, OrderInfo, OrderIntentV1, OrderSubmitResultV1, S
 pub use order::{OrderStatus, OrderType, Side};
 pub use ws::{
     WsBookLevel, WsBookUpdate, WsChannel, WsConnectionState, WsMessage, WsOrderUpdate,
-    WsOutgoingMessage, WsSubscribeRequest, WsTradeEvent, WsUnsubscribeRequest,
+    WsInitialMarketRequest, WsOutgoingMessage, WsSubscribeRequest, WsTradeEvent, WsUnsubscribeRequest,
 };

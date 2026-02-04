@@ -2,7 +2,7 @@ import { useCallback, useState, useRef } from "react";
 import { useWallet } from "../providers/WalletContext";
 import { Contract, utils } from "ethers";
 import { RelayClient, OperationType, type SafeTransaction } from "@polymarket/builder-relayer-client";
-import { enableModuleOnSafe } from "../lib/safeEnableModule";
+import { enableModuleOnSafe, authorizeSessionKeyOnSafe } from "../lib/safeEnableModule";
 import useRelayClient from "./useRelayClient";
 import useSafeDeployment from "./useSafeDeployment";
 
@@ -29,11 +29,20 @@ const SAFE_ABI = [
   "function getOwners() external view returns (address[] memory)",
 ];
 
-// Get module address from environment or use a default
-const MODULE_ADDRESS =
-  process.env.NEXT_PUBLIC_SESSION_KEY_MODULE_ADDRESS ||
-  process.env.NEXT_PUBLIC_SMART_WALLET_CONTRACT_ADDRESS ||
-  ""; // Must be set in production
+// Get module address from environment or use a default.
+// Normalize to checksum so isModuleEnabled checks match Safe's getModules() format.
+function getModuleAddressNormalized(): string {
+  const raw =
+    process.env.NEXT_PUBLIC_SESSION_KEY_MODULE_ADDRESS ||
+    process.env.NEXT_PUBLIC_SMART_WALLET_CONTRACT_ADDRESS ||
+    "";
+  if (!raw || !raw.startsWith("0x")) return raw;
+  try {
+    return utils.getAddress(raw);
+  } catch {
+    return raw;
+  }
+}
 
 export default function useSessionKeyAuthorization() {
   const { safeAddress, ethersSigner, eoaAddress } = useWallet();
@@ -48,7 +57,8 @@ export default function useSessionKeyAuthorization() {
     async (
       sessionKeyAddress: string,
       policyHash: string,
-      expiryTimestamp: bigint
+      expiryTimestamp: bigint,
+      options?: { skipModuleCheck?: boolean }
     ) => {
       if (!safeAddress || !ethersSigner) {
         throw new Error("Safe address or signer not available");
@@ -57,6 +67,7 @@ export default function useSessionKeyAuthorization() {
       setIsAuthorizing(true);
       setError(undefined);
 
+      const MODULE_ADDRESS = getModuleAddressNormalized();
       if (!MODULE_ADDRESS) {
         throw new Error(
           "SessionKeyModule address not configured. Set NEXT_PUBLIC_SESSION_KEY_MODULE_ADDRESS"
@@ -64,23 +75,29 @@ export default function useSessionKeyAuthorization() {
       }
 
       try {
-        // First, check if module is enabled on the Safe
         const safeContract = new Contract(safeAddress, SAFE_ABI, ethersSigner);
-        let isModuleEnabled = false;
-        
-        try {
-          isModuleEnabled = await safeContract.isModuleEnabled(MODULE_ADDRESS);
-        } catch (checkErr) {
-          console.warn("Failed to check if module is enabled:", checkErr);
-          // Continue anyway - might be a view function issue
-        }
-        
-        if (!isModuleEnabled) {
-          // Return a special error that the UI can handle
-          const moduleNotEnabledError = new Error("MODULE_NOT_ENABLED") as any;
-          moduleNotEnabledError.moduleAddress = MODULE_ADDRESS;
-          moduleNotEnabledError.safeAddress = safeAddress;
-          throw moduleNotEnabledError;
+
+        if (!options?.skipModuleCheck) {
+          let isModuleEnabled = await safeContract.isModuleEnabled(MODULE_ADDRESS);
+          if (!isModuleEnabled) {
+            await new Promise((r) => setTimeout(r, 400));
+            isModuleEnabled = await safeContract.isModuleEnabled(MODULE_ADDRESS);
+          }
+          if (!isModuleEnabled) {
+            try {
+              const modules: string[] = await safeContract.getModules();
+              const want = MODULE_ADDRESS.toLowerCase();
+              isModuleEnabled = modules.some((m: string) => (m || "").toLowerCase() === want);
+            } catch {
+              // ignore
+            }
+          }
+          if (!isModuleEnabled) {
+            const moduleNotEnabledError = new Error("MODULE_NOT_ENABLED") as any;
+            moduleNotEnabledError.moduleAddress = MODULE_ADDRESS;
+            moduleNotEnabledError.safeAddress = safeAddress;
+            throw moduleNotEnabledError;
+          }
         }
 
         // Convert policy hash from hex string to bytes32
@@ -105,67 +122,71 @@ export default function useSessionKeyAuthorization() {
           expiryTimestamp,
         ]);
 
-        // For Magic Safe (1-of-1), we need to use Safe's execTransaction
-        // However, execTransaction requires proper signatures even for 1-of-1
-        // For now, let's try a simpler approach: check if we can call it directly
-        // If that fails, we'll provide instructions to use Safe UI
-        
-        let tx;
-        try {
-          // Try using execTransaction with minimal parameters
-          // For 1-of-1 Safe, we might be able to call it directly if we're the owner
-          tx = await safeContract.execTransaction(
-            MODULE_ADDRESS, // to: module address
-            0, // value: 0 ETH
-            callData, // data: encoded function call
-            0, // operation: CALL
-            0, // safeTxGas: 0 (auto-estimate)
-            0, // baseGas: 0
-            0, // gasPrice: 0 (use current)
-            "0x0000000000000000000000000000000000000000", // gasToken: address(0)
-            "0x0000000000000000000000000000000000000000", // refundReceiver: address(0)
-            "0x" // signatures: empty bytes (for 1-of-1, Safe might accept this)
-          );
-        } catch (execErr: any) {
-          // If execTransaction fails, provide helpful error
-          const errorMsg = execErr?.message || String(execErr);
-          if (errorMsg.includes("GS013") || errorMsg.includes("not a Safe owner")) {
-            throw new Error(
-              "Cannot authorize session key: You must be a Safe owner. " +
-              "For Magic Safe wallets, please authorize the session key manually:\n\n" +
-              "1. Go to https://app.safe.global\n" +
-              "2. Connect your Safe wallet\n" +
-              "3. Create a transaction to call the SessionKeyModule\n" +
-              "4. Function: authorizeSessionKey\n" +
-              "5. Parameters: sessionKey=" + sessionKeyAddress + ", policyHash=" + `0x${policyHashBytes}` + ", expiry=" + expiryTimestamp.toString()
-            );
-          } else if (errorMsg.includes("execution reverted") || errorMsg.includes("Module not enabled")) {
-            throw new Error(
-              "SessionKeyModule is not enabled on your Safe wallet. " +
-              "Please enable it first using Safe UI (https://app.safe.global) → Settings → Modules"
-            );
-          } else {
-            throw new Error(
-              `Failed to authorize session key: ${errorMsg}. ` +
-              "You may need to authorize it manually through Safe UI (https://app.safe.global)."
-            );
+        // 1) Try Polymarket relayer first (no MATIC required; relayer may sponsor gas).
+        if (relayClient) {
+          try {
+            const tx: SafeTransaction = {
+              to: MODULE_ADDRESS,
+              operation: OperationType.Call,
+              data: callData,
+              value: "0",
+            };
+            const response = await relayClient.execute([tx], "authorize session key");
+            const result = await response.wait();
+            if (result && typeof result === "object" && "transactionHash" in result) {
+              return (result as { transactionHash: string }).transactionHash;
+            }
+          } catch (relayErr: unknown) {
+            const relayMsg = relayErr instanceof Error ? relayErr.message : String(relayErr);
+            console.warn("Relayer authorize failed, falling back to Protocol Kit:", relayMsg);
           }
         }
 
-        // Wait for transaction confirmation
-        await tx.wait();
+        // 2) Use Safe Protocol Kit (requires MATIC in signer wallet for gas).
+        const eip1193Provider = ethersSigner.provider?.provider as { request(args: { method: string; params?: unknown[] }): Promise<unknown> } | undefined;
+        if (eip1193Provider && typeof eip1193Provider.request === "function") {
+          const { hash } = await authorizeSessionKeyOnSafe({
+            eip1193Provider,
+            safeAddress,
+            moduleAddress: MODULE_ADDRESS,
+            callData,
+            chainId: 137,
+          });
+          return hash;
+        }
 
+        // 3) Fallback: direct execTransaction (usually fails with GS020 for 1-of-1)
+        const tx = await safeContract.execTransaction(
+          MODULE_ADDRESS,
+          0,
+          callData,
+          0,
+          0,
+          0,
+          0,
+          "0x0000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000",
+          "0x"
+        );
+        await tx.wait();
         return tx.hash;
       } catch (err) {
         const errorMessage =
           err instanceof Error ? err.message : "Failed to authorize session key";
-        setError(errorMessage);
-        throw new Error(errorMessage);
+        const isInsufficientFunds =
+          errorMessage.includes("INSUFFICIENT_FUNDS") ||
+          errorMessage.includes("insufficient funds") ||
+          errorMessage.includes("balance 0");
+        const friendlyMessage = isInsufficientFunds
+          ? "Your connected wallet needs a small amount of MATIC (Polygon) to pay for gas. Add MATIC to the wallet that controls your Safe (e.g. bridge from another chain or use a faucet), then try again. Alternatively, use the same flow you used to enable the module (if that worked without MATIC)."
+          : errorMessage;
+        setError(friendlyMessage);
+        throw new Error(friendlyMessage);
       } finally {
         setIsAuthorizing(false);
       }
     },
-    [safeAddress, ethersSigner]
+    [safeAddress, ethersSigner, relayClient]
   );
 
 
@@ -174,6 +195,7 @@ export default function useSessionKeyAuthorization() {
       throw new Error("Safe address, signer, or EOA address not available");
     }
 
+    const MODULE_ADDRESS = getModuleAddressNormalized();
     if (!MODULE_ADDRESS) {
       throw new Error(
         "SessionKeyModule address not configured. " +
@@ -181,7 +203,6 @@ export default function useSessionKeyAuthorization() {
       );
     }
 
-    // Validate module address format
     if (!MODULE_ADDRESS.startsWith("0x") || MODULE_ADDRESS.length !== 42) {
       throw new Error(
         `Invalid module address format: ${MODULE_ADDRESS}. ` +
@@ -535,17 +556,18 @@ export default function useSessionKeyAuthorization() {
   }, [enableModuleInternal]);
 
   const checkModuleEnabled = useCallback(async (): Promise<boolean> => {
-    if (!safeAddress || !ethersSigner) {
-      return false;
-    }
-
-    if (!MODULE_ADDRESS) {
-      return false;
-    }
-
+    if (!safeAddress || !ethersSigner) return false;
+    const moduleAddr = getModuleAddressNormalized();
+    if (!moduleAddr) return false;
     try {
       const safeContract = new Contract(safeAddress, SAFE_ABI, ethersSigner);
-      return await safeContract.isModuleEnabled(MODULE_ADDRESS);
+      let enabled = await safeContract.isModuleEnabled(moduleAddr);
+      if (!enabled) {
+        const modules: string[] = await safeContract.getModules();
+        const want = moduleAddr.toLowerCase();
+        enabled = modules.some((m: string) => (m || "").toLowerCase() === want);
+      }
+      return enabled;
     } catch (err) {
       console.error("Failed to check if module is enabled:", err);
       return false;
@@ -554,22 +576,22 @@ export default function useSessionKeyAuthorization() {
 
   const checkAuthorization = useCallback(
     async (sessionKeyAddress: string): Promise<boolean> => {
-      if (!safeAddress || !ethersSigner) {
-        return false;
-      }
-
-      if (!MODULE_ADDRESS) {
-        return false;
-      }
-
+      if (!safeAddress || !ethersSigner) return false;
+      const moduleAddr = getModuleAddressNormalized();
+      if (!moduleAddr) return false;
       try {
         const moduleContract = new Contract(
-          MODULE_ADDRESS,
+          moduleAddr,
           SESSION_KEY_MODULE_ABI,
           ethersSigner
         );
-        // Call with Safe address as parameter
-        return await moduleContract.isAuthorized(safeAddress, sessionKeyAddress);
+        // Use full signature so ethers v5 picks the 2-arg overload (safe, sessionKey)
+        const isAuthorizedTwoArgs = moduleContract["isAuthorized(address,address)"];
+        if (typeof isAuthorizedTwoArgs !== "function") {
+          console.error("SessionKeyModule ABI: isAuthorized(address,address) not found");
+          return false;
+        }
+        return await isAuthorizedTwoArgs(safeAddress, sessionKeyAddress);
       } catch (err) {
         console.error("Failed to check session key authorization:", err);
         return false;
@@ -579,7 +601,7 @@ export default function useSessionKeyAuthorization() {
   );
 
   const getModuleAddress = useCallback(() => {
-    return MODULE_ADDRESS;
+    return getModuleAddressNormalized();
   }, []);
 
   return { 

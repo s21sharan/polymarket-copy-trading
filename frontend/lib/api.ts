@@ -126,6 +126,10 @@ export async function createSessionKey(data: {
   follower_wallet_address: string;
   relationship_id?: string;
   expiry_days?: number;
+  /** Required when creating key before a relationship (no relationship_id). */
+  max_per_market_usdc?: number;
+  max_total_exposure_usdc?: number;
+  max_daily_loss_usdc?: number;
 }): Promise<CreateSessionKeyResponse> {
   return apiRequest<CreateSessionKeyResponse>('/session-keys', {
     method: 'POST',
@@ -143,6 +147,8 @@ export async function createRelationship(data: {
   max_slippage_bps?: number;
   min_liquidity_usdc?: number;
   user_email?: string;
+  /** Required: session key ID (must be authorized on-chain first). */
+  session_key_id: string;
 }): Promise<{ relationship_id: string; status: string }> {
   return apiRequest<{ relationship_id: string; status: string }>('/copy', {
     method: 'POST',
@@ -168,6 +174,59 @@ export async function getRelationshipStatus(
   relationshipId: string
 ): Promise<RelationshipStatus> {
   return apiRequest<RelationshipStatus>(`/copy/${relationshipId}/status`);
+}
+
+export interface RelationshipListItem {
+  id: string;
+  leader_id: string;
+  leader_display_name: string | null;
+  leader_proxy_addr: string;
+  status: string;
+  allocation_usdc: string;
+  max_per_market_usdc: string;
+  max_total_exposure_usdc: string;
+  max_daily_loss_usdc: string;
+  max_slippage_bps: number;
+  session_key_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function getRelationships(followerWallet: string): Promise<RelationshipListItem[]> {
+  const params = new URLSearchParams({ follower_wallet: followerWallet });
+  return apiRequest<RelationshipListItem[]>(`/copy?${params.toString()}`);
+}
+
+export async function pauseRelationship(relationshipId: string): Promise<void> {
+  return apiRequest<void>(`/copy/${relationshipId}/pause`, { method: 'POST' });
+}
+
+export async function deleteRelationship(
+  relationshipId: string,
+  followerWallet: string
+): Promise<void> {
+  const params = new URLSearchParams({ follower_wallet: followerWallet });
+  return apiRequest<void>(`/copy/${relationshipId}?${params.toString()}`, {
+    method: 'DELETE',
+  });
+}
+
+export interface UpdateRelationshipRequest {
+  allocation_usdc?: number;
+  max_per_market_usdc?: number;
+  max_total_exposure_usdc?: number;
+  max_daily_loss_usdc?: number;
+  max_slippage_bps?: number;
+}
+
+export async function updateRelationship(
+  relationshipId: string,
+  data: UpdateRelationshipRequest
+): Promise<RelationshipStatus['relationship']> {
+  return apiRequest<RelationshipStatus['relationship']>(`/copy/${relationshipId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
 }
 
 export interface PositionDeltaItem {

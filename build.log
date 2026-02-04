@@ -1,0 +1,774 @@
+--progress is a global compose flag, better use `docker compose --progress xx build ...
+Compose can now delegate builds to bake for better performance.
+ To do so, set COMPOSE_BAKE=true.
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [signer internal] load build definition from Dockerfile
+#1 transferring dockerfile: 2.91kB 0.0s done
+#1 DONE 0.0s
+
+#2 [clob_ws internal] load build definition from Dockerfile
+#2 transferring dockerfile: 2.91kB 0.0s done
+#2 DONE 0.0s
+
+#3 [portfolio_engine internal] load build definition from Dockerfile
+#3 transferring dockerfile: 2.91kB done
+#3 DONE 0.0s
+
+#4 [api internal] load build definition from Dockerfile
+#4 transferring dockerfile: 2.91kB done
+#4 DONE 0.0s
+
+#5 [reconciler internal] load build definition from Dockerfile
+#5 transferring dockerfile: 2.91kB done
+#5 DONE 0.1s
+
+#6 [execution_engine internal] load build definition from Dockerfile
+#6 transferring dockerfile: 2.91kB done
+#6 DONE 0.1s
+
+#7 [chain_watcher internal] load build definition from Dockerfile
+#7 transferring dockerfile: 2.91kB done
+#7 DONE 0.1s
+
+#8 [execution_engine] resolve image config for docker-image://docker.io/docker/dockerfile:1
+#8 DONE 0.3s
+
+#9 [reconciler] docker-image://docker.io/docker/dockerfile:1@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6
+#9 resolve docker.io/docker/dockerfile:1@sha256:b6afd42430b15f2d2a4c5a02b919e98a525b785b1aaff16747d2f623364e39b6 0.0s done
+#9 CACHED
+
+#10 [chain_watcher internal] load metadata for docker.io/rustlang/rust:nightly-bookworm
+#10 DONE 0.3s
+
+#11 [execution_engine internal] load metadata for docker.io/library/debian:bookworm-slim
+#11 DONE 0.3s
+
+#12 [portfolio_engine internal] load .dockerignore
+#12 transferring context: 489B done
+#12 DONE 0.0s
+
+#13 [reconciler internal] load .dockerignore
+#13 transferring context: 489B done
+#13 DONE 0.0s
+
+#14 [api internal] load .dockerignore
+#14 transferring context: 489B done
+#14 DONE 0.0s
+
+#15 [chain_watcher internal] load .dockerignore
+#15 transferring context: 489B done
+#15 DONE 0.0s
+
+#16 [clob_ws internal] load .dockerignore
+#16 transferring context: 489B done
+#16 DONE 0.0s
+
+#17 [portfolio_engine internal] load build context
+#17 DONE 0.0s
+
+#18 [signer internal] load .dockerignore
+#18 transferring context: 489B done
+#18 DONE 0.0s
+
+#19 [execution_engine internal] load .dockerignore
+#19 transferring context: 489B done
+#19 DONE 0.1s
+
+#20 [api builder 1/8] FROM docker.io/rustlang/rust:nightly-bookworm@sha256:f4088ae13060aed97e81d07a7c21be320c1dbb100c125e91f283567e893befc0
+#20 resolve docker.io/rustlang/rust:nightly-bookworm@sha256:f4088ae13060aed97e81d07a7c21be320c1dbb100c125e91f283567e893befc0
+#20 resolve docker.io/rustlang/rust:nightly-bookworm@sha256:f4088ae13060aed97e81d07a7c21be320c1dbb100c125e91f283567e893befc0 0.0s done
+#20 DONE 0.1s
+
+#21 [signer runtime  1/13] FROM docker.io/library/debian:bookworm-slim@sha256:98f4b71de414932439ac6ac690d7060df1f27161073c5036a7553723881bffbe
+#21 resolve docker.io/library/debian:bookworm-slim@sha256:98f4b71de414932439ac6ac690d7060df1f27161073c5036a7553723881bffbe 0.0s done
+#21 CACHED
+
+#22 [signer runtime  2/13] RUN apt-get update && apt-get install -y --no-install-recommends     ca-certificates     libssl3     curl     && rm -rf /var/lib/apt/lists/*
+#22 ...
+
+#20 [execution_engine builder 1/8] FROM docker.io/rustlang/rust:nightly-bookworm@sha256:f4088ae13060aed97e81d07a7c21be320c1dbb100c125e91f283567e893befc0
+#20 resolve docker.io/rustlang/rust:nightly-bookworm@sha256:f4088ae13060aed97e81d07a7c21be320c1dbb100c125e91f283567e893befc0 0.0s done
+#20 DONE 0.1s
+
+#21 [execution_engine runtime  1/13] FROM docker.io/library/debian:bookworm-slim@sha256:98f4b71de414932439ac6ac690d7060df1f27161073c5036a7553723881bffbe
+#21 resolve docker.io/library/debian:bookworm-slim@sha256:98f4b71de414932439ac6ac690d7060df1f27161073c5036a7553723881bffbe 0.0s done
+#21 CACHED
+
+#22 [execution_engine runtime  2/13] RUN apt-get update && apt-get install -y --no-install-recommends     ca-certificates     libssl3     curl     && rm -rf /var/lib/apt/lists/*
+#22 ...
+
+#23 [api internal] load build context
+#23 transferring context: 953.75kB 1.0s done
+#23 DONE 1.0s
+
+#17 [portfolio_engine internal] load build context
+#17 transferring context: 953.75kB 1.0s done
+#17 DONE 1.1s
+
+#24 [reconciler internal] load build context
+#24 transferring context: 953.75kB 0.9s done
+#24 DONE 1.1s
+
+#25 [api builder 3/8] WORKDIR /app
+#25 CACHED
+
+#26 [api builder 4/8] COPY Cargo.toml Cargo.lock ./
+#26 CACHED
+
+#27 [api builder 5/8] COPY crates ./crates
+#27 CACHED
+
+#28 [api builder 2/8] RUN apt-get update && apt-get install -y     pkg-config     libssl-dev     && rm -rf /var/lib/apt/lists/*
+#28 CACHED
+
+#29 [reconciler builder 6/8] COPY services ./services
+#29 CACHED
+
+#30 [reconciler builder 7/8] RUN --mount=type=cache,target=/usr/local/cargo/registry     --mount=type=cache,target=/usr/local/cargo/git     --mount=type=cache,target=/app/target     cargo build --release
+#30 ...
+
+#29 [execution_engine builder 6/8] COPY services ./services
+#29 CACHED
+
+#31 [chain_watcher internal] load build context
+#31 transferring context: 953.75kB 0.8s done
+#31 DONE 1.2s
+
+#32 [clob_ws internal] load build context
+#32 transferring context: 953.75kB 0.8s done
+#32 DONE 1.2s
+
+#33 [signer internal] load build context
+#33 transferring context: 953.75kB 0.8s done
+#33 DONE 1.2s
+
+#34 [execution_engine internal] load build context
+#34 transferring context: 953.75kB 0.7s done
+#34 DONE 0.8s
+
+#30 [execution_engine builder 7/8] RUN --mount=type=cache,target=/usr/local/cargo/registry     --mount=type=cache,target=/usr/local/cargo/git     --mount=type=cache,target=/app/target     cargo build --release
+#30 0.761    Compiling signer v0.1.0 (/app/services/signer)
+#30 0.761    Compiling reconciler v0.1.0 (/app/services/reconciler)
+#30 0.761    Compiling portfolio_engine v0.1.0 (/app/services/portfolio_engine)
+#30 0.761    Compiling execution_engine v0.1.0 (/app/services/execution_engine)
+#30 0.765    Compiling chain_watcher v0.1.0 (/app/services/chain_watcher)
+#30 0.977 error[E0432]: unresolved import `portfolio::Outcome`
+#30 0.984   --> services/execution_engine/src/consumer.rs:12:5
+#30 0.984    |
+#30 0.984 12 | use portfolio::Outcome;
+#30 0.984    |     ^^^^^^^^^^^^^^^^^^ no `Outcome` in the root
+#30 0.984 
+#30 0.984 error[E0432]: unresolved import `risk::RelationshipStatus`
+#30 0.984   --> services/execution_engine/src/db.rs:11:5
+#30 0.984    |
+#30 0.984 11 | use risk::RelationshipStatus;
+#30 0.984    |     ^^^^^^^^^^^^^^^^^^^^^^^^ no `RelationshipStatus` in the root
+#30 0.984 
+#30 0.984 error[E0432]: unresolved imports `portfolio::Outcome`, `portfolio::PositionDelta`
+#30 0.984   --> services/execution_engine/src/risk_checker.rs:13:17
+#30 0.984    |
+#30 0.984 13 | use portfolio::{Outcome, PositionDelta};
+#30 0.984    |                 ^^^^^^^  ^^^^^^^^^^^^^ no `PositionDelta` in the root
+#30 0.984    |                 |
+#30 0.984    |                 no `Outcome` in the root
+#30 0.984 
+#30 0.984 error[E0432]: unresolved imports `signing::SessionKey`, `signing::SessionKeyPolicy`
+#30 0.984   --> services/signer/src/db.rs:10:15
+#30 0.984    |
+#30 0.984 10 | use signing::{SessionKey, SessionKeyPolicy};
+#30 0.984    |               ^^^^^^^^^^  ^^^^^^^^^^^^^^^^ no `SessionKeyPolicy` in the root
+#30 0.984    |               |
+#30 0.984    |               no `SessionKey` in the root
+#30 0.984 
+#30 0.984 error[E0432]: unresolved imports `portfolio::compute_proportional_scaling`, `portfolio::Position`, `portfolio::ScalingInputs`
+#30 0.984  --> services/portfolio_engine/src/planner.rs:6:17
+#30 0.984   |
+#30 0.984 6 | use portfolio::{compute_proportional_scaling, Position, ScalingInputs};
+#30 0.984   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^  ^^^^^^^^^^^^^ no `ScalingInputs` in the root
+#30 0.984   |                 |                             |
+#30 0.984   |                 |                             no `Position` in the root
+#30 0.984   |                 no `compute_proportional_scaling` in the root
+#30 0.984 
+#30 0.984 error[E0432]: unresolved imports `signing::is_key_valid`, `signing::SigningError`, `signing::TypedData`
+#30 0.984   --> services/signer/src/signer_impl.rs:15:15
+#30 0.984    |
+#30 0.984 15 | use signing::{is_key_valid, SigningError, TypedData};
+#30 0.984    |               ^^^^^^^^^^^^  ^^^^^^^^^^^^  ^^^^^^^^^ no `TypedData` in the root
+#30 0.984    |               |             |
+#30 0.984    |               |             no `SigningError` in the root
+#30 0.984    |               no `is_key_valid` in the root
+#30 0.984 
+#30 0.984 error[E0432]: unresolved import `signing::Signer`
+#30 0.984   --> services/signer/src/lib.rs:11:9
+#30 0.984    |
+#30 0.984 11 | pub use signing::Signer;
+#30 0.984    |         ^^^^^^^^^^^^^^^ no `Signer` in the root
+#30 0.984    |
+#30 0.984 help: consider importing this trait instead
+#30 0.984    |
+#30 0.984 11 - pub use signing::Signer;
+#30 0.984 11 + pub use alloy::signers::Signer;
+#30 0.984    |
+#30 0.984 
+#30 0.993 error[E0432]: unresolved imports `risk::check_risk`, `risk::RiskCheckContext`, `risk::RiskCheckResult`, `risk::RiskLimits`
+#30 0.993   --> services/execution_engine/src/risk_checker.rs:15:12
+#30 0.993    |
+#30 0.993 15 | use risk::{check_risk, RiskCheckContext, RiskCheckResult, RiskLimits as RiskLimitsType};
+#30 0.993    |            ^^^^^^^^^^  ^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no `RiskLimits` in the root
+#30 0.993    |            |           |                 |
+#30 0.993    |            |           |                 no `RiskCheckResult` in the root
+#30 0.993    |            |           no `RiskCheckContext` in the root
+#30 0.993    |            no `check_risk` in the root
+#30 0.993    |
+#30 0.993    = help: consider importing this struct instead:
+#30 0.993            crate::db::RiskLimits
+#30 0.993 
+#30 0.993 error[E0433]: failed to resolve: could not find `SigningError` in `signing`
+#30 0.993   --> services/signer/src/db.rs:45:46
+#30 0.993    |
+#30 0.993 45 |         SignerServiceError::Signing(signing::SigningError::KeyNotFound(*key_id))
+#30 0.993    |                                              ^^^^^^^^^^^^ could not find `SigningError` in `signing`
+#30 0.993 
+#30 0.994 error[E0433]: failed to resolve: could not find `Address` in `portfolio`
+#30 0.997   --> services/portfolio_engine/src/planner.rs:30:28
+#30 0.997    |
+#30 0.997 30 |                 portfolio::Address::ZERO, // We don't need the actual address for scaling
+#30 0.997    |                            ^^^^^^^ could not find `Address` in `portfolio`
+#30 0.997 
+#30 0.999 error[E0433]: failed to resolve: could not find `Address` in `portfolio`
+#30 0.999   --> services/portfolio_engine/src/planner.rs:42:28
+#30 1.000    |
+#30 1.001 42 |                 portfolio::Address::ZERO,
+#30 1.002    |                            ^^^^^^^ could not find `Address` in `portfolio`
+#30 1.002 
+#30 1.002 error[E0433]: failed to resolve: could not find `RiskCheckResult` in `risk`
+#30 1.002    --> services/execution_engine/src/consumer.rs:221:19
+#30 1.002     |
+#30 1.002 221 |             risk::RiskCheckResult::Approved => {
+#30 1.002     |                   ^^^^^^^^^^^^^^^ could not find `RiskCheckResult` in `risk`
+#30 1.002 
+#30 1.018 error[E0433]: failed to resolve: could not find `RiskCheckResult` in `risk`
+#30 1.019    --> services/execution_engine/src/consumer.rs:266:19
+#30 1.019     |
+#30 1.019 266 |             risk::RiskCheckResult::Rejected { reason } => {
+#30 1.019     |                   ^^^^^^^^^^^^^^^ could not find `RiskCheckResult` in `risk`
+#30 1.019 
+#30 1.024 error[E0432]: unresolved imports `chain::RpcClient`, `chain::RpcClientExt`
+#30 1.024  --> services/chain_watcher/src/catchup.rs:3:13
+#30 1.024   |
+#30 1.024 3 | use chain::{RpcClient, RpcClientExt};
+#30 1.024   |             ^^^^^^^^^  ^^^^^^^^^^^^ no `RpcClientExt` in the root
+#30 1.027   |             |
+#30 1.028   |             no `RpcClient` in the root
+#30 1.028 
+#30 1.028 error[E0425]: cannot find type `SigningError` in crate `signing`
+#30 1.028   --> services/signer/src/error.rs:14:30
+#30 1.028    |
+#30 1.028 14 |     Signing(#[from] signing::SigningError),
+#30 1.028    |                              ^^^^^^^^^^^^ not found in `signing`
+#30 1.028 
+#30 1.028 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.028   --> services/portfolio_engine/src/types.rs:24:24
+#30 1.028    |
+#30 1.028 24 |             portfolio::Outcome::Yes => Outcome::Yes,
+#30 1.028    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.028 
+#30 1.028 error[E0405]: cannot find trait `Signer` in crate `signing`
+#30 1.028   --> services/signer/src/signer_impl.rs:42:15
+#30 1.028    |
+#30 1.028 42 | impl signing::Signer for SignerService {
+#30 1.028    |               ^^^^^^ not found in `signing`
+#30 1.028    |
+#30 1.028 help: consider importing this trait
+#30 1.028    |
+#30 1.028  3 + use alloy::signers::Signer;
+#30 1.028    |
+#30 1.028 help: if you import `Signer`, refer to it directly
+#30 1.028    |
+#30 1.028 42 - impl signing::Signer for SignerService {
+#30 1.028 42 + impl Signer for SignerService {
+#30 1.028    |
+#30 1.028 
+#30 1.028 error[E0425]: cannot find type `SessionKey` in crate `signing`
+#30 1.028   --> services/signer/src/signer_impl.rs:44:81
+#30 1.028    |
+#30 1.028 44 |     async fn validate_key(&self, key_id: &Uuid) -> std::result::Result<signing::SessionKey, SigningError> {
+#30 1.028    |                                                                                 ^^^^^^^^^^ not found in `signing`
+#30 1.028 
+#30 1.028 error[E0425]: cannot find function `compute_policy_hash` in crate `signing`
+#30 1.028    --> services/signer/src/signer_impl.rs:101:38
+#30 1.028     |
+#30 1.028 101 |         let computed_hash = signing::compute_policy_hash(&policy);
+#30 1.028     |                                      ^^^^^^^^^^^^^^^^^^^ not found in `signing`
+#30 1.028 
+#30 1.028 error[E0432]: unresolved imports `chain::LogFilter`, `chain::RpcClient`
+#30 1.028  --> services/chain_watcher/src/watcher.rs:5:13
+#30 1.028   |
+#30 1.028 5 | use chain::{LogFilter, RpcClient};
+#30 1.028   |             ^^^^^^^^^  ^^^^^^^^^ no `RpcClient` in the root
+#30 1.028   |             |
+#30 1.028   |             no `LogFilter` in the root
+#30 1.028 
+#30 1.030 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.030   --> services/portfolio_engine/src/types.rs:25:24
+#30 1.030    |
+#30 1.030 25 |             portfolio::Outcome::No => Outcome::No,
+#30 1.030    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.030 
+#30 1.030 error[E0432]: unresolved imports `contracts::is_erc1155_transfer`, `contracts::parse_transfer_event`
+#30 1.030  --> services/chain_watcher/src/watcher.rs:6:17
+#30 1.030   |
+#30 1.030 6 | use contracts::{is_erc1155_transfer, parse_transfer_event};
+#30 1.030   |                 ^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^ no `parse_transfer_event` in the root
+#30 1.030   |                 |
+#30 1.030   |                 no `is_erc1155_transfer` in the root
+#30 1.030 
+#30 1.036 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.036   --> services/portfolio_engine/src/types.rs:26:24
+#30 1.038    |
+#30 1.038 26 |             portfolio::Outcome::Other => Outcome::Other,
+#30 1.038    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.038 
+#30 1.038 error[E0425]: cannot find type `RiskError` in crate `risk`
+#30 1.038   --> services/execution_engine/src/error.rs:26:29
+#30 1.038    |
+#30 1.038 26 |     RiskCheck(#[from] risk::RiskError),
+#30 1.038    |                             ^^^^^^^^^ not found in `risk`
+#30 1.038 
+#30 1.044 warning: unused import: `Keccak256`
+#30 1.044    --> services/signer/src/signer_impl.rs:318:20
+#30 1.044     |
+#30 1.044 318 |         use sha3::{Keccak256, Digest};
+#30 1.044     |                    ^^^^^^^^^
+#30 1.044     |
+#30 1.044     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+#30 1.044 
+#30 1.044 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.044   --> services/portfolio_engine/src/types.rs:34:40
+#30 1.044    |
+#30 1.044 34 |             Outcome::Yes => portfolio::Outcome::Yes,
+#30 1.044    |                                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.044 
+#30 1.044 warning: unused import: `std::str::FromStr`
+#30 1.045   --> services/execution_engine/src/consumer.rs:14:5
+#30 1.045    |
+#30 1.045 14 | use std::str::FromStr;
+#30 1.045    |     ^^^^^^^^^^^^^^^^^
+#30 1.045    |
+#30 1.045    = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+#30 1.045 
+#30 1.045 warning: unused import: `OrderType`
+#30 1.045  --> services/execution_engine/src/order_intent_generator.rs:8:57
+#30 1.045   |
+#30 1.045 8 | use crate::types::{BookCache, OrderIntentV1, OrderSide, OrderType};
+#30 1.045   |                                                         ^^^^^^^^^
+#30 1.045 
+#30 1.045 warning: unused import: `NaiveDate`
+#30 1.045  --> services/execution_engine/src/risk_checker.rs:3:14
+#30 1.045   |
+#30 1.045 3 | use chrono::{NaiveDate, Utc};
+#30 1.045   |              ^^^^^^^^^
+#30 1.045 
+#30 1.045 warning: unused import: `RiskLimits`
+#30 1.045  --> services/execution_engine/src/risk_checker.rs:9:131
+#30 1.045   |
+#30 1.045 9 | ...tionship_status, get_risk_limits, get_session_key_validity, RiskLimits};
+#30 1.045   |                                                                ^^^^^^^^^^
+#30 1.045 
+#30 1.045 warning: unused import: `crate::redis_ops::get_book_cache`
+#30 1.045   --> services/execution_engine/src/risk_checker.rs:11:5
+#30 1.045    |
+#30 1.045 11 | use crate::redis_ops::get_book_cache;
+#30 1.045    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+#30 1.045 
+#30 1.045 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.045   --> services/portfolio_engine/src/types.rs:35:39
+#30 1.045    |
+#30 1.045 35 |             Outcome::No => portfolio::Outcome::No,
+#30 1.045    |                                       ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.045 
+#30 1.049 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.049   --> services/portfolio_engine/src/types.rs:36:42
+#30 1.049    |
+#30 1.049 36 |             Outcome::Other => portfolio::Outcome::Other,
+#30 1.049    |                                          ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.049 
+#30 1.052 error[E0425]: cannot find type `PortfolioError` in crate `portfolio`
+#30 1.052   --> services/portfolio_engine/src/error.rs:26:34
+#30 1.052    |
+#30 1.052 26 |     Portfolio(#[from] portfolio::PortfolioError),
+#30 1.052    |                                  ^^^^^^^^^^^^^^ not found in `portfolio`
+#30 1.052 
+#30 1.053 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.053   --> services/portfolio_engine/src/types.rs:21:22
+#30 1.053    |
+#30 1.053 21 | impl From<portfolio::Outcome> for Outcome {
+#30 1.053    |                      ^^^^^^^ not found in `portfolio`
+#30 1.053 
+#30 1.053 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.053   --> services/portfolio_engine/src/types.rs:22:27
+#30 1.053    |
+#30 1.053 22 |     fn from(o: portfolio::Outcome) -> Self {
+#30 1.053    |                           ^^^^^^^ not found in `portfolio`
+#30 1.053 
+#30 1.053 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.053   --> services/portfolio_engine/src/types.rs:31:35
+#30 1.053    |
+#30 1.053 31 | impl From<Outcome> for portfolio::Outcome {
+#30 1.053    |                                   ^^^^^^^ not found in `portfolio`
+#30 1.053 
+#30 1.056 warning: unused import: `PlanReason`
+#30 1.056  --> services/portfolio_engine/src/db.rs:9:47
+#30 1.056   |
+#30 1.056 9 | use crate::types::{CopyRelationship, Outcome, PlanReason, PositionWithMarket, RebalancePlanV1};
+#30 1.056   |                                               ^^^^^^^^^^
+#30 1.056   |
+#30 1.056   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+#30 1.056 
+#30 1.073 error[E0425]: cannot find type `ChainError` in crate `chain`
+#30 1.073   --> services/chain_watcher/src/error.rs:10:24
+#30 1.073    |
+#30 1.073 10 |     Rpc(#[from] chain::ChainError),
+#30 1.073    |                        ^^^^^^^^^^ not found in `chain`
+#30 1.073 
+#30 1.073 error[E0425]: cannot find type `ContractError` in crate `contracts`
+#30 1.073   --> services/chain_watcher/src/error.rs:22:30
+#30 1.073    |
+#30 1.073 22 |     Parse(#[from] contracts::ContractError),
+#30 1.073    |                              ^^^^^^^^^^^^^ not found in `contracts`
+#30 1.074 
+#30 1.076 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.076   --> services/chain_watcher/src/types.rs:19:22
+#30 1.076    |
+#30 1.076 19 | impl From<portfolio::Outcome> for Outcome {
+#30 1.076    |                      ^^^^^^^ not found in `portfolio`
+#30 1.076    |
+#30 1.076 help: consider importing this enum through its public re-export
+#30 1.076    |
+#30 1.076  3 + use crate::Outcome;
+#30 1.076    |
+#30 1.076 help: if you import `Outcome`, refer to it directly
+#30 1.076    |
+#30 1.077 19 - impl From<portfolio::Outcome> for Outcome {
+#30 1.077 19 + impl From<Outcome> for Outcome {
+#30 1.077    |
+#30 1.077 
+#30 1.080 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.080   --> services/chain_watcher/src/types.rs:20:27
+#30 1.080    |
+#30 1.080 20 |     fn from(o: portfolio::Outcome) -> Self {
+#30 1.080    |                           ^^^^^^^ not found in `portfolio`
+#30 1.080    |
+#30 1.080 help: consider importing this enum through its public re-export
+#30 1.080    |
+#30 1.080  3 + use crate::Outcome;
+#30 1.080    |
+#30 1.080 help: if you import `Outcome`, refer to it directly
+#30 1.080    |
+#30 1.080 20 -     fn from(o: portfolio::Outcome) -> Self {
+#30 1.080 20 +     fn from(o: Outcome) -> Self {
+#30 1.080    |
+#30 1.080 
+#30 1.080 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.080   --> services/chain_watcher/src/types.rs:22:24
+#30 1.080    |
+#30 1.080 22 |             portfolio::Outcome::Yes => Outcome::Yes,
+#30 1.080    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.080    |
+#30 1.080 help: consider importing this enum through its public re-export
+#30 1.080    |
+#30 1.080  3 + use crate::Outcome;
+#30 1.080    |
+#30 1.080 help: if you import `Outcome`, refer to it directly
+#30 1.080    |
+#30 1.080 22 -             portfolio::Outcome::Yes => Outcome::Yes,
+#30 1.080 22 +             Outcome::Yes => Outcome::Yes,
+#30 1.080    |
+#30 1.080 
+#30 1.084 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.084   --> services/chain_watcher/src/types.rs:23:24
+#30 1.084    |
+#30 1.084 23 |             portfolio::Outcome::No => Outcome::No,
+#30 1.084    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.084    |
+#30 1.084 help: consider importing this enum through its public re-export
+#30 1.084    |
+#30 1.084  3 + use crate::Outcome;
+#30 1.084    |
+#30 1.084 help: if you import `Outcome`, refer to it directly
+#30 1.084    |
+#30 1.084 23 -             portfolio::Outcome::No => Outcome::No,
+#30 1.084 23 +             Outcome::No => Outcome::No,
+#30 1.084    |
+#30 1.084 
+#30 1.084 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.084   --> services/chain_watcher/src/types.rs:24:24
+#30 1.084    |
+#30 1.084 24 |             portfolio::Outcome::Other => Outcome::Other,
+#30 1.084    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.084    |
+#30 1.084 help: consider importing this enum through its public re-export
+#30 1.084    |
+#30 1.084  3 + use crate::Outcome;
+#30 1.084    |
+#30 1.084 help: if you import `Outcome`, refer to it directly
+#30 1.084    |
+#30 1.084 24 -             portfolio::Outcome::Other => Outcome::Other,
+#30 1.084 24 +             Outcome::Other => Outcome::Other,
+#30 1.084    |
+#30 1.084 
+#30 1.108 error[E0432]: unresolved imports `chain::LogFilter`, `chain::RpcClient`
+#30 1.108  --> services/reconciler/src/catchup.rs:9:13
+#30 1.108   |
+#30 1.108 9 | use chain::{LogFilter, RpcClient};
+#30 1.108   |             ^^^^^^^^^  ^^^^^^^^^ no `RpcClient` in the root
+#30 1.108   |             |
+#30 1.108   |             no `LogFilter` in the root
+#30 1.108 
+#30 1.114 error[E0432]: unresolved imports `contracts::is_erc1155_transfer`, `contracts::parse_transfer_event`, `contracts::TransferSingleEvent`
+#30 1.114   --> services/reconciler/src/catchup.rs:10:17
+#30 1.114    |
+#30 1.114 10 | use contracts::{is_erc1155_transfer, parse_transfer_event, TransferSingleEvent};
+#30 1.114    |                 ^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^ no `TransferSingleEvent` in the root
+#30 1.114    |                 |                    |
+#30 1.114    |                 |                    no `parse_transfer_event` in the root
+#30 1.114    |                 no `is_erc1155_transfer` in the root
+#30 1.114 
+#30 1.114 error[E0432]: unresolved import `chain::RpcClient`
+#30 1.114   --> services/reconciler/src/scheduler.rs:19:5
+#30 1.114    |
+#30 1.114 19 | use chain::RpcClient;
+#30 1.114    |     ^^^^^^^^^^^^^^^^ no `RpcClient` in the root
+#30 1.114 
+#30 1.136 Some errors have detailed explanations: E0405, E0425, E0432, E0433.
+#30 1.136 For more information about an error, try `rustc --explain E0405`.
+#30 1.152 warning: `signer` (lib) generated 1 warning
+#30 1.152 error: could not compile `signer` (lib) due to 8 previous errors; 1 warning emitted
+#30 1.152 warning: build failed, waiting for other jobs to finish...
+#30 1.187 error[E0433]: failed to resolve: could not find `ChainError` in `chain`
+#30 1.187    --> services/reconciler/src/catchup.rs:534:20
+#30 1.187     |
+#30 1.187 534 |         Err(chain::ChainError::Subscription(
+#30 1.187     |                    ^^^^^^^^^^ could not find `ChainError` in `chain`
+#30 1.187 
+#30 1.196 Some errors have detailed explanations: E0425, E0432, E0433.
+#30 1.196 For more information about an error, try `rustc --explain E0425`.
+#30 1.200 error: could not compile `chain_watcher` (lib) due to 10 previous errors
+#30 1.216 error[E0425]: cannot find type `Address` in crate `chain`
+#30 1.216    --> services/reconciler/src/catchup.rs:128:26
+#30 1.216     |
+#30 1.216 128 |     ctf_contract: chain::Address,
+#30 1.216     |                          ^^^^^^^ not found in `chain`
+#30 1.216     |
+#30 1.216     = note: struct `crate::position_source::onchain::IERC1155::Address` exists but is inaccessible
+#30 1.216 
+#30 1.217 error[E0425]: cannot find type `Address` in crate `chain`
+#30 1.217    --> services/reconciler/src/catchup.rs:139:57
+#30 1.217     |
+#30 1.217 139 |     pub fn new(db: D, rpc: Arc<R>, ctf_contract: chain::Address, config: &Config) -> Self {
+#30 1.217     |                                                         ^^^^^^^ not found in `chain`
+#30 1.217     |
+#30 1.217     = note: struct `crate::position_source::onchain::IERC1155::Address` exists but is inaccessible
+#30 1.217 
+#30 1.217 error[E0425]: cannot find function `normalize_address` in crate `contracts`
+#30 1.217    --> services/reconciler/src/catchup.rs:323:33
+#30 1.217     |
+#30 1.217 323 |         let wallet = contracts::normalize_address(wallet_addr).map_err(|e| {
+#30 1.217     |                                 ^^^^^^^^^^^^^^^^^ not found in `contracts`
+#30 1.217 
+#30 1.218 error[E0425]: cannot find type `Log` in crate `chain`
+#30 1.218    --> services/reconciler/src/catchup.rs:498:22
+#30 1.218     |
+#30 1.218 498 |     logs: Vec<chain::Log>,
+#30 1.218     |                      ^^^ not found in `chain`
+#30 1.218 
+#30 1.218 error[E0425]: cannot find type `Log` in crate `chain`
+#30 1.218    --> services/reconciler/src/catchup.rs:511:49
+#30 1.218     |
+#30 1.218 511 |     pub fn with_logs(mut self, logs: Vec<chain::Log>) -> Self {
+#30 1.218     |                                                 ^^^ not found in `chain`
+#30 1.218 
+#30 1.218 error[E0425]: cannot find type `ChainError` in crate `chain`
+#30 1.218    --> services/reconciler/src/catchup.rs:519:73
+#30 1.218     |
+#30 1.218 519 |     async fn get_block_number(&self) -> std::result::Result<u64, chain::ChainError> {
+#30 1.218     |                                                                         ^^^^^^^^^^ not found in `chain`
+#30 1.218 
+#30 1.219 error[E0425]: cannot find type `Log` in crate `chain`
+#30 1.219    --> services/reconciler/src/catchup.rs:526:41
+#30 1.219     |
+#30 1.219 526 |     ) -> std::result::Result<Vec<chain::Log>, chain::ChainError> {
+#30 1.219     |                                         ^^^ not found in `chain`
+#30 1.219 
+#30 1.221 error[E0425]: cannot find type `ChainError` in crate `chain`
+#30 1.221    --> services/reconciler/src/catchup.rs:526:54
+#30 1.221     |
+#30 1.221 526 |     ) -> std::result::Result<Vec<chain::Log>, chain::ChainError> {
+#30 1.221     |                                                      ^^^^^^^^^^ not found in `chain`
+#30 1.221 
+#30 1.221 error[E0425]: cannot find type `LogStream` in crate `chain`
+#30 1.221    --> services/reconciler/src/catchup.rs:533:37
+#30 1.221     |
+#30 1.221 533 |     ) -> std::result::Result<chain::LogStream, chain::ChainError> {
+#30 1.221     |                                     ^^^^^^^^^ not found in `chain`
+#30 1.221 
+#30 1.221 error[E0425]: cannot find type `ChainError` in crate `chain`
+#30 1.221    --> services/reconciler/src/catchup.rs:533:55
+#30 1.221     |
+#30 1.221 533 |     ) -> std::result::Result<chain::LogStream, chain::ChainError> {
+#30 1.221     |                                                       ^^^^^^^^^^ not found in `chain`
+#30 1.221 
+#30 1.221 error[E0425]: cannot find function `normalize_address` in crate `contracts`
+#30 1.221   --> services/reconciler/src/position_source/onchain.rs:52:16
+#30 1.221    |
+#30 1.221 52 |     contracts::normalize_address(addr)
+#30 1.221    |                ^^^^^^^^^^^^^^^^^ not found in `contracts`
+#30 1.221 
+#30 1.226 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:21:22
+#30 1.226    |
+#30 1.226 21 | impl From<portfolio::Outcome> for Outcome {
+#30 1.226    |                      ^^^^^^^ not found in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:22:27
+#30 1.226    |
+#30 1.226 22 |     fn from(o: portfolio::Outcome) -> Self {
+#30 1.226    |                           ^^^^^^^ not found in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:24:24
+#30 1.226    |
+#30 1.226 24 |             portfolio::Outcome::Yes => Outcome::Yes,
+#30 1.226    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:25:24
+#30 1.226    |
+#30 1.226 25 |             portfolio::Outcome::No => Outcome::No,
+#30 1.226    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:26:24
+#30 1.226    |
+#30 1.226 26 |             portfolio::Outcome::Other => Outcome::Other,
+#30 1.226    |                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0425]: cannot find type `Outcome` in crate `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:31:35
+#30 1.226    |
+#30 1.226 31 | impl From<Outcome> for portfolio::Outcome {
+#30 1.226    |                                   ^^^^^^^ not found in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:34:40
+#30 1.226    |
+#30 1.226 34 |             Outcome::Yes => portfolio::Outcome::Yes,
+#30 1.226    |                                        ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:35:39
+#30 1.226    |
+#30 1.226 35 |             Outcome::No => portfolio::Outcome::No,
+#30 1.226    |                                       ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.226 error[E0433]: failed to resolve: could not find `Outcome` in `portfolio`
+#30 1.226   --> services/reconciler/src/types.rs:36:42
+#30 1.226    |
+#30 1.226 36 |             Outcome::Other => portfolio::Outcome::Other,
+#30 1.226    |                                          ^^^^^^^ could not find `Outcome` in `portfolio`
+#30 1.226    |
+#30 1.226 note: enum `crate::position_source::onchain::IERC1155::Outcome` exists but is inaccessible
+#30 1.226   --> services/reconciler/src/types.rs:15:1
+#30 1.226    |
+#30 1.226 15 | pub enum Outcome {
+#30 1.226    | ^^^^^^^^^^^^^^^^ not accessible
+#30 1.226 
+#30 1.342 error: could not compile `reconciler` (lib) due to 24 previous errors
+#30 1.369 warning: unused variable: `session_key_required`
+#30 1.369   --> services/execution_engine/src/db.rs:83:9
+#30 1.369    |
+#30 1.369 83 |     let session_key_required: bool = row.get("session_key_required");
+#30 1.369    |         ^^^^^^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_session_key_required`
+#30 1.369    |
+#30 1.369    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+#30 1.369 
+#30 1.412 warning: `execution_engine` (lib) generated 6 warnings
+#30 1.412 error: could not compile `execution_engine` (lib) due to 7 previous errors; 6 warnings emitted
+#30 1.498 warning: `portfolio_engine` (lib) generated 1 warning
+#30 1.498 error: could not compile `portfolio_engine` (lib) due to 13 previous errors; 1 warning emitted
+#30 ERROR: process "/bin/sh -c cargo build --release" did not complete successfully: exit code: 101
+
+#22 [portfolio_engine runtime  2/13] RUN apt-get update && apt-get install -y --no-install-recommends     ca-certificates     libssl3     curl     && rm -rf /var/lib/apt/lists/*
+#22 1.122 Get:1 http://deb.debian.org/debian bookworm InRelease [151 kB]
+#22 1.152 Get:2 http://deb.debian.org/debian bookworm-updates InRelease [55.4 kB]
+#22 1.159 Get:3 http://deb.debian.org/debian-security bookworm-security InRelease [48.0 kB]
+#22 1.242 Get:4 http://deb.debian.org/debian bookworm/main arm64 Packages [8691 kB]
+#22 1.521 Get:5 http://deb.debian.org/debian bookworm-updates/main arm64 Packages [6936 B]
+#22 1.521 Get:6 http://deb.debian.org/debian-security bookworm-security/main arm64 Packages [288 kB]
+#22 2.640 Fetched 9241 kB in 2s (5875 kB/s)
+#22 2.640 Reading package lists...
+#22 CANCELED
+------
+ > [clob_ws builder 7/8] RUN --mount=type=cache,target=/usr/local/cargo/registry     --mount=type=cache,target=/usr/local/cargo/git     --mount=type=cache,target=/app/target     cargo build --release:
+1.369    |
+1.369 83 |     let session_key_required: bool = row.get("session_key_required");
+1.369    |         ^^^^^^^^^^^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_session_key_required`
+1.369    |
+1.369    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+1.369 
+1.412 warning: `execution_engine` (lib) generated 6 warnings
+1.412 error: could not compile `execution_engine` (lib) due to 7 previous errors; 6 warnings emitted
+1.498 warning: `portfolio_engine` (lib) generated 1 warning
+1.498 error: could not compile `portfolio_engine` (lib) due to 13 previous errors; 1 warning emitted
+------
+failed to solve: process "/bin/sh -c cargo build --release" did not complete successfully: exit code: 101

@@ -91,7 +91,7 @@ pub use mock::{BookBuilder, MockClobClient, MockClobWsClient, OrderBuilder};
 pub use types::{
     BookLevel, BookSnapshot, FillEventV1, OrderInfo, OrderIntentV1, OrderStatus,
     OrderSubmitResultV1, OrderType, Side, SignedOrderV1, WsBookLevel, WsBookUpdate, WsChannel,
-    WsConnectionState, WsMessage, WsOrderUpdate, WsOutgoingMessage, WsSubscribeRequest,
+    WsConnectionState, WsInitialMarketRequest, WsMessage, WsOrderUpdate, WsOutgoingMessage, WsSubscribeRequest,
     WsTradeEvent, WsUnsubscribeRequest,
 };
 pub use utils::{

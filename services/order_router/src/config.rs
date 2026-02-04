@@ -60,8 +60,11 @@ impl Config {
     /// - `POLY_PASSPHRASE`: Polymarket API passphrase
     /// - `MAGIC_SIGNER_SERVICE_URL`: Magic signer service URL (default: http://localhost:3001)
     pub fn from_env() -> Result<Self> {
-        let database_url = env::var("DATABASE_URL")
+        let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| OrderRouterError::Config("DATABASE_URL is required".to_string()))?;
+        if database_url.contains(":6543") {
+            database_url = database_url.replace(":6543", ":5432");
+        }
 
         let redis_url = env::var("REDIS_URL")
             .map_err(|_| OrderRouterError::Config("REDIS_URL is required".to_string()))?;

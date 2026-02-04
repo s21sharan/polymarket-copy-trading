@@ -31,7 +31,7 @@ pub struct Config {
     /// Polymarket CTF Exchange contract address.
     pub ctf_contract_address: Address,
 
-    /// Postgres connection string (pooled, port 6543).
+    /// Postgres connection string (6543 is rewritten to 5432 for PgBouncer compatibility).
     pub database_url: String,
 
     /// Redis connection URL.
@@ -65,8 +65,12 @@ impl Config {
         let polygon_ws_url = env::var("POLYGON_WS_URL")
             .map_err(|_| ChainWatcherError::Config("POLYGON_WS_URL is required".to_string()))?;
 
-        let database_url = env::var("DATABASE_URL")
+        let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| ChainWatcherError::Config("DATABASE_URL is required".to_string()))?;
+        // Use session pooler (5432) not transaction pooler (6543) for PgBouncer compatibility
+        if database_url.contains(":6543") {
+            database_url = database_url.replace(":6543", ":5432");
+        }
 
         let redis_url = env::var("REDIS_URL")
             .map_err(|_| ChainWatcherError::Config("REDIS_URL is required".to_string()))?;

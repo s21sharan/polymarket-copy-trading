@@ -118,7 +118,7 @@ mod tests {
             market: "mkt_123".to_string(),
             bids: vec![],
             asks: vec![],
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
             hash: None,
         };
 
@@ -140,7 +140,7 @@ mod tests {
             original_size: dec!(100.0),
             size_matched: dec!(100.0),
             status: "matched".to_string(),
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
 
         let msg = WsMessage::Order(order);
@@ -159,7 +159,7 @@ mod tests {
             price: dec!(0.65),
             size: dec!(100.0),
             side: Side::Buy,
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
 
         let msg = WsMessage::Trade(trade);

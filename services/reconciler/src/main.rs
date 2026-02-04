@@ -46,9 +46,8 @@ async fn main() -> Result<(), ReconcilerError> {
         "Configuration loaded"
     );
 
-    // Initialize database connection
+    // Initialize database connection (statement cache disabled for PgBouncer compatibility)
     info!("Connecting to database...");
-    // Disable statement caching for PgBouncer compatibility (Supabase uses transaction mode)
     let connect_options = PgConnectOptions::from_str(&config.database_url)
         .map_err(|e| ReconcilerError::ConfigError(format!("Invalid database URL: {}", e)))?
         .statement_cache_capacity(0);

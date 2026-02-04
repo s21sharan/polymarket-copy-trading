@@ -7,7 +7,7 @@ use axum::{
     extract::rejection::JsonRejection,
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -87,24 +87,27 @@ async fn main() -> anyhow::Result<()> {
         (status, body).into_response()
     }
 
-    // Build application with routes
+    // Build application with routes. Register more specific /copy/:id/* before /copy/:id
+    // so path matching is unambiguous. Register PATCH and DELETE on /copy/:id (Axum merges them).
     let app = Router::new()
         .route("/health", get(handlers::health_check))
         .route("/leaders", get(handlers::get_leaders))
         .route("/leaders/:id/deltas", get(handlers::get_leader_deltas))
-        .route("/copy", post(handlers::create_relationship))
-        .route("/session-keys", post(handlers::create_session_key))
-        .route("/magic-sessions", post(handlers::create_magic_session))
+        .route("/copy", get(handlers::list_relationships).post(handlers::create_relationship))
         .route("/copy/:id/activate", post(handlers::activate_relationship))
         .route("/copy/:id/pause", post(handlers::pause_relationship))
         .route("/copy/:id/status", get(handlers::get_relationship_status))
+        .route("/copy/:id", patch(handlers::update_relationship))
+        .route("/copy/:id", delete(handlers::delete_relationship))
+        .route("/session-keys", post(handlers::create_session_key))
+        .route("/magic-sessions", post(handlers::create_magic_session))
         .layer(
             ServiceBuilder::new()
                 .layer(TraceLayer::new_for_http())
                 .layer(
                     CorsLayer::new()
                         .allow_origin(Any)
-                        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
+                        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE])
                         .allow_headers(Any),
                 ),
         )

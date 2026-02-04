@@ -213,7 +213,7 @@ mod tests {
             original_size: Decimal::from_f64_retain(original_size).unwrap(),
             size_matched: Decimal::from_f64_retain(size_matched).unwrap(),
             status: "matched".to_string(),
-            timestamp: 1700000000000000, // microseconds
+            timestamp: 1700000000000, // milliseconds
         }
     }
 

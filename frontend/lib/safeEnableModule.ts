@@ -72,3 +72,78 @@ export async function enableModuleOnSafe(
 
   return { hash };
 }
+
+export interface AuthorizeSessionKeyOnSafeParams {
+  eip1193Provider: EIP1193Provider;
+  safeAddress: string;
+  moduleAddress: string;
+  /** Encoded authorizeSessionKey(sessionKey, policyHash, expiry) calldata (0x-prefixed hex). */
+  callData: string;
+  chainId: number;
+}
+
+/**
+ * Executes the SessionKeyModule.authorizeSessionKey call via the Safe using Protocol Kit.
+ * Creates a Safe tx (to module, data = callData), signs it with the owner, executes.
+ * Fixes GS020 (invalid signature) when the EOA calls execTransaction with empty sigs.
+ */
+export async function authorizeSessionKeyOnSafe(
+  params: AuthorizeSessionKeyOnSafeParams
+): Promise<EnableModuleOnSafeResult> {
+  const { eip1193Provider, safeAddress, moduleAddress, callData } = params;
+
+  const [ethers6, protocolKit] = await Promise.all([
+    import("ethers6"),
+    import("@safe-global/protocol-kit"),
+  ]);
+
+  const Safe = protocolKit.default;
+  const { EthersAdapter, SigningMethod } = protocolKit;
+  const { BrowserProvider } = ethers6;
+
+  const provider = new BrowserProvider(eip1193Provider);
+  const signer = await provider.getSigner();
+
+  const ethAdapter = new EthersAdapter({
+    ethers: ethers6,
+    signerOrProvider: signer,
+  });
+
+  const safe = await Safe.create({
+    ethAdapter,
+    safeAddress,
+  });
+
+  const { OperationType } = await import("@safe-global/safe-core-sdk-types");
+  const safeTransaction = await safe.createTransaction({
+    transactions: [
+      {
+        to: moduleAddress,
+        value: "0",
+        data: callData,
+        operation: OperationType.Call,
+      },
+    ],
+  });
+
+  const signedSafeTransaction = await safe.signTransaction(
+    safeTransaction,
+    SigningMethod.ETH_SIGN_TYPED_DATA_V4
+  );
+
+  const result = await safe.executeTransaction(signedSafeTransaction);
+
+  const hash =
+    result && typeof result === "object" && "transactionResponse" in result
+      ? (result as { transactionResponse: { hash?: string } }).transactionResponse
+          ?.hash
+      : undefined;
+
+  if (!hash) {
+    throw new Error(
+      "Authorize session key transaction was sent but no transaction hash was returned."
+    );
+  }
+
+  return { hash };
+}

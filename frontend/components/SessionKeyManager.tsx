@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import useSessionKeyAuthorization from "../hooks/useSessionKeyAuthorization";
 import { type CreateSessionKeyResponse } from "../lib/api";
 import { useWallet } from "../providers/WalletContext";
@@ -19,6 +19,7 @@ export default function SessionKeyManager({
   const {
     authorizeSessionKey,
     checkAuthorization,
+    checkModuleEnabled,
     enableModule,
     getModuleAddress,
     isAuthorizing,
@@ -28,29 +29,34 @@ export default function SessionKeyManager({
   const [sessionKey, setSessionKey] = useState<CreateSessionKeyResponse | undefined>(initialSessionKey);
   const [isChecking, setIsChecking] = useState(false);
   const [isAuthorized, setIsAuthorized] = useState(false);
+  const [moduleEnabled, setModuleEnabled] = useState<boolean | null>(null);
   const [authError, setAuthError] = useState<string>();
 
   useEffect(() => {
     if (initialSessionKey) setSessionKey(initialSessionKey);
   }, [initialSessionKey]);
 
-  useEffect(() => {
-    if (sessionKey?.public_key) checkAuthStatus();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey?.public_key]);
-
-  const checkAuthStatus = async () => {
+  const refreshModuleAndAuthStatus = useCallback(async () => {
     if (!sessionKey?.public_key) return;
     setIsChecking(true);
     try {
-      const authorized = await checkAuthorization(sessionKey.public_key);
+      const [enabled, authorized] = await Promise.all([
+        checkModuleEnabled(),
+        checkAuthorization(sessionKey.public_key),
+      ]);
+      setModuleEnabled(enabled);
       setIsAuthorized(authorized);
+      if (enabled) setAuthError(undefined); // clear MODULE_NOT_ENABLED so we show Authorize button
     } catch (err) {
-      console.error("Failed to check authorization:", err);
+      console.error("Failed to check module/authorization:", err);
     } finally {
       setIsChecking(false);
     }
-  };
+  }, [sessionKey?.public_key, checkModuleEnabled, checkAuthorization]);
+
+  useEffect(() => {
+    if (sessionKey?.public_key) refreshModuleAndAuthStatus();
+  }, [sessionKey?.public_key, refreshModuleAndAuthStatus]);
 
   const handleAuthorize = async () => {
     if (!sessionKey) {
@@ -72,16 +78,40 @@ export default function SessionKeyManager({
       const hashArray = Array.from(new Uint8Array(hashBuffer));
       const policyHash = "0x" + hashArray.map((b) => b.toString(16).padStart(2, "0")).join("").toLowerCase();
       const expiryTimestamp = BigInt(Math.floor(new Date(sessionKey.valid_until).getTime() / 1000));
-      await authorizeSessionKey(sessionKey.public_key, policyHash, expiryTimestamp);
+      // When UI already shows Authorize (moduleEnabled true), skip the pre-check so flaky RPC doesn't block
+      await authorizeSessionKey(sessionKey.public_key, policyHash, expiryTimestamp, {
+        skipModuleCheck: moduleEnabled === true,
+      });
       setIsAuthorized(true);
       onSessionKeyAuthorized?.();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === "MODULE_NOT_ENABLED" || msg.includes("not enabled")) {
-        setAuthError("MODULE_NOT_ENABLED");
+        // Re-check on-chain before flipping UI; RPC can return stale "not enabled"
+        const enabled = await checkModuleEnabled();
+        if (enabled) {
+          setModuleEnabled(true);
+          setAuthError("Chain read was inconsistent. Click “Authorize on-chain” again.");
+        } else {
+          setAuthError("MODULE_NOT_ENABLED");
+          setModuleEnabled(false);
+        }
       } else {
         setAuthError(err instanceof Error ? err.message : "Failed to authorize session key");
       }
+    }
+  };
+
+  const handleEnableModule = async () => {
+    setAuthError(undefined);
+    try {
+      await enableModule();
+      const enabled = await checkModuleEnabled();
+      setModuleEnabled(enabled);
+      if (enabled) setAuthError(undefined);
+      await refreshModuleAndAuthStatus();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Failed to enable module");
     }
   };
 
@@ -100,7 +130,7 @@ export default function SessionKeyManager({
       )}
 
       {!sessionKey ? (
-        <p className="text-[#737373] text-sm">Session key is created when you create a relationship above.</p>
+        <p className="text-[#737373] text-sm">Create a session key in Step 1 above first.</p>
       ) : (
         <div className="space-y-4">
           <div className="flex justify-between items-start text-sm border-b border-[#262626] pb-3">
@@ -124,11 +154,11 @@ export default function SessionKeyManager({
 
           {!isAuthorized && (
             <div className="pt-4 space-y-4">
-              {authError === "MODULE_NOT_ENABLED" ? (
+              {moduleEnabled === false || authError === "MODULE_NOT_ENABLED" ? (
                 <div className="rounded-lg border border-[#404040] bg-[#1c1c1c] p-4 space-y-4">
                   <p className="text-[#fafafa] font-medium text-sm">Enable SessionKeyModule on your Safe</p>
                   <p className="text-[#a3a3a3] text-xs">
-                    Enable the module once, then authorize this session key.
+                    Enable the module once, then authorize this session key. If you already enabled it, click the button to refresh.
                   </p>
                   {eoaAddress && (
                     <div className="rounded-lg bg-[#0a0a0a] p-3">
@@ -154,22 +184,24 @@ export default function SessionKeyManager({
                       </button>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await enableModule();
-                        await checkAuthStatus();
-                        if (sessionKey) await handleAuthorize();
-                      } catch (err) {
-                        setAuthError(err instanceof Error ? err.message : "Failed to enable module");
-                      }
-                    }}
-                    disabled={isEnablingModule || isChecking}
-                    className={btnPrimary}
-                  >
-                    {isEnablingModule ? "Enabling…" : "Enable module"}
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleEnableModule}
+                      disabled={isEnablingModule || isChecking}
+                      className={btnPrimary}
+                    >
+                      {isEnablingModule ? "Enabling…" : "Enable module"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={refreshModuleAndAuthStatus}
+                      disabled={isChecking}
+                      className={btnSecondary}
+                    >
+                      {isChecking ? "Checking…" : "Already enabled? Check again"}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <button

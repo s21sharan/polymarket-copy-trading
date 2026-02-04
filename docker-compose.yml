@@ -10,9 +10,10 @@
 #   docker compose down               # Stop all services
 #   docker compose ps                 # Check service status
 #
-# Build:
-#   docker compose build              # Build all images
-#   docker compose build --no-cache   # Force rebuild
+# Build (uses BuildKit cache for fast incremental builds):
+#   docker compose build              # Build all images; 2nd+ build much faster
+#   docker compose build --no-cache   # Force full rebuild
+#   DOCKER_BUILDKIT=1 docker compose build   # Ensure BuildKit if not default
 #
 # =============================================================================
 
@@ -47,11 +48,15 @@ services:
     container_name: copytrading-api
     command: ["./api"]
     ports:
-      - "3001:3001"
+      - "3000:3001"
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - API_HOST=0.0.0.0
       - API_PORT=3001
+      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-https://polygon-rpc.com}
+      - SESSION_KEY_MODULE_ADDRESS=${SESSION_KEY_MODULE_ADDRESS}
+      - SMART_WALLET_CONTRACT_ADDRESS=${SMART_WALLET_CONTRACT_ADDRESS}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - RUST_LOG=${RUST_LOG:-info}
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:3001/health || exit 1"]
@@ -145,6 +150,7 @@ services:
       - CONSUMER_NAME=order_router
       - CLOB_REST_URL=${CLOB_REST_URL:-https://clob.polymarket.com}
       - MAGIC_SIGNER_SERVICE_URL=http://signer:3001
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - POLY_API_KEY=${POLY_API_KEY:-}
       - POLY_SECRET=${POLY_SECRET:-}
       - POLY_PASSPHRASE=${POLY_PASSPHRASE:-}

@@ -34,6 +34,9 @@ pub struct CreateRelationshipRequest {
 
     /// Optional auth strategy ("magic_safe" or "session_key").
     pub auth_strategy: Option<String>,
+
+    /// Session key ID when creating after on-chain authorization (required for session_key/magic_safe flow).
+    pub session_key_id: Option<Uuid>,
 }
 
 /// Response after creating a relationship.
@@ -43,17 +46,62 @@ pub struct CreateRelationshipResponse {
     pub status: String,
 }
 
+/// Query for listing relationships by follower wallet.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ListRelationshipsQuery {
+    pub follower_wallet: String,
+}
+
+/// Query for delete relationship (ownership verification).
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeleteRelationshipQuery {
+    pub follower_wallet: String,
+}
+
+/// Relationship list item with leader info.
+#[derive(Debug, Clone, Serialize)]
+pub struct RelationshipListItem {
+    pub id: Uuid,
+    pub leader_id: Uuid,
+    pub leader_display_name: Option<String>,
+    pub leader_proxy_addr: String,
+    pub status: String,
+    pub allocation_usdc: Decimal,
+    pub max_per_market_usdc: Decimal,
+    pub max_total_exposure_usdc: Decimal,
+    pub max_daily_loss_usdc: Decimal,
+    pub max_slippage_bps: i32,
+    pub session_key_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Request to update a relationship (editable fields).
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateRelationshipRequest {
+    pub allocation_usdc: Option<Decimal>,
+    pub max_per_market_usdc: Option<Decimal>,
+    pub max_total_exposure_usdc: Option<Decimal>,
+    pub max_daily_loss_usdc: Option<Decimal>,
+    pub max_slippage_bps: Option<i32>,
+}
+
 /// Request to create a session key.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateSessionKeyRequest {
     /// Follower wallet address (0x...).
     pub follower_wallet_address: String,
 
-    /// Optional relationship ID to link the key to.
+    /// Optional relationship ID to link the key to (when creating key after relationship).
     pub relationship_id: Option<Uuid>,
 
     /// Optional expiry days (default: 7).
     pub expiry_days: Option<u32>,
+
+    /// Risk limits when creating key without a relationship (required when relationship_id is None).
+    pub max_per_market_usdc: Option<Decimal>,
+    pub max_total_exposure_usdc: Option<Decimal>,
+    pub max_daily_loss_usdc: Option<Decimal>,
 }
 
 /// Request to create a Magic Safe session.

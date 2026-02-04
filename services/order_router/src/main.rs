@@ -245,7 +245,8 @@ async fn main() -> anyhow::Result<()> {
 
     // Create SignerService with encryption key if available
     let signer = if let Ok(encryption_key_hex) = std::env::var("ENCRYPTION_KEY") {
-        if let Ok(encryption_key) = hex::decode(&encryption_key_hex) {
+        let hex_trimmed = encryption_key_hex.strip_prefix("0x").unwrap_or(&encryption_key_hex);
+        if let Ok(encryption_key) = hex::decode(hex_trimmed) {
             if encryption_key.len() == 32 {
                 Arc::new(signer::SignerService::with_encryption_key(
                     (*db_pool).clone(),

@@ -60,22 +60,26 @@ impl OnChainVerifier {
 
     /// Create a verifier from environment variables.
     ///
-    /// Reads `POLYGON_RPC_URL` and optionally `SMART_WALLET_CONTRACT_ADDRESS`.
+    /// Reads `POLYGON_RPC_URL` and the SessionKeyModule contract address from
+    /// `SESSION_KEY_MODULE_ADDRESS` or `SMART_WALLET_CONTRACT_ADDRESS`.
+    /// The contract must be the SessionKeyModule (has isAuthorized(safe, sessionKey));
+    /// otherwise the on-chain check will revert.
     pub fn from_env() -> Result<Self> {
         let rpc_url = std::env::var("POLYGON_RPC_URL")
             .map_err(|_| ApiError::Config("POLYGON_RPC_URL not set".to_string()))?;
 
-        let smart_wallet_contract = std::env::var("SMART_WALLET_CONTRACT_ADDRESS")
+        let session_key_module = std::env::var("SESSION_KEY_MODULE_ADDRESS")
             .ok()
+            .or_else(|| std::env::var("SMART_WALLET_CONTRACT_ADDRESS").ok())
             .and_then(|addr| {
                 contracts::normalize_address(&addr)
                     .map_err(|e| {
-                        tracing::warn!("Invalid SMART_WALLET_CONTRACT_ADDRESS: {}", e);
+                        tracing::warn!("Invalid SESSION_KEY_MODULE_ADDRESS/SMART_WALLET_CONTRACT_ADDRESS: {}", e);
                     })
                     .ok()
             });
 
-        Ok(Self::new(rpc_url, smart_wallet_contract))
+        Ok(Self::new(rpc_url, session_key_module))
     }
 
     /// Verify that a session key is authorized on-chain for a given wallet.
@@ -101,10 +105,12 @@ impl OnChainVerifier {
         let session_key_addr = contracts::normalize_address(session_key_address)
             .map_err(|e| ApiError::Validation(format!("Invalid session key address: {}", e)))?;
 
-        // Determine contract address
-        let contract_addr = self
-            .smart_wallet_contract
-            .unwrap_or(wallet_addr);
+        // SessionKeyModule contract address (must be set; we call isAuthorized on the module, not the Safe)
+        let contract_addr = self.smart_wallet_contract.ok_or_else(|| {
+            ApiError::Config(
+                "SESSION_KEY_MODULE_ADDRESS or SMART_WALLET_CONTRACT_ADDRESS must be set to the SessionKeyModule contract address for on-chain verification".to_string(),
+            )
+        })?;
 
         // Create RPC provider
         let url = self.rpc_url.parse().map_err(|e| {
@@ -117,6 +123,20 @@ impl OnChainVerifier {
         // Create contract instance
         let contract = ISmartWallet::new(contract_addr, provider.clone());
 
+        // Sanity check: SessionKeyModule.isAuthorized(zero, zero) returns false and never reverts.
+        // If this reverts, the configured address is not the SessionKeyModule (e.g. it's the Safe).
+        if contract
+            .isAuthorized(Address::ZERO, Address::ZERO)
+            .call()
+            .await
+            .is_err()
+        {
+            return Err(ApiError::SmartWalletError(
+                "SESSION_KEY_MODULE_ADDRESS does not appear to be the SessionKeyModule contract (isAuthorized reverted). \
+                Use the SessionKeyModule contract address on Polygon, not your Safe address.".to_string(),
+            ));
+        }
+
         // Check if session key is authorized
         // Note: SessionKeyModule requires both safe and sessionKey parameters
         let is_authorized = contract
@@ -124,9 +144,15 @@ impl OnChainVerifier {
             .call()
             .await
             .map_err(|e| {
+                let msg = format!("{}", e);
+                let hint = if msg.to_lowercase().contains("revert") {
+                    " Ensure SESSION_KEY_MODULE_ADDRESS is the SessionKeyModule contract on Polygon (not the Safe)."
+                } else {
+                    ""
+                };
                 ApiError::SmartWalletError(format!(
-                    "Failed to check authorization: {}",
-                    e
+                    "Failed to check authorization: {}{}",
+                    msg, hint
                 ))
             })?;
 

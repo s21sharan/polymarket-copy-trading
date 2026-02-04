@@ -1,9 +1,29 @@
 //! WebSocket message types for CLOB real-time updates.
+//!
+//! Market channel doc: book uses `bids`/`asks` (response format); `timestamp` is string, milliseconds.
 
 use rust_decimal::Decimal;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::order::Side;
+
+/// Deserialize timestamp from string or number (Polymarket sends string, e.g. "123456789000").
+fn deserialize_timestamp<'de, D>(d: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Ts {
+        S(String),
+        N(i64),
+    }
+    let v = Ts::deserialize(d)?;
+    Ok(match v {
+        Ts::S(s) => s.parse().map_err(serde::de::Error::custom)?,
+        Ts::N(n) => n,
+    })
+}
 
 /// WebSocket connection state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,47 +54,41 @@ pub enum WsChannel {
     User,
 }
 
-/// Subscribe request for WebSocket.
+/// Subscribe request for WebSocket (market channel: "subscribe to more assets" format).
+/// Per Polymarket docs: send {"operation": "subscribe", "assets_ids": [...]} after connection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsSubscribeRequest {
-    /// Message type (always "subscribe").
-    #[serde(rename = "type")]
-    pub msg_type: String,
-    /// Channel to subscribe to.
-    pub channel: WsChannel,
-    /// Assets (token IDs) to subscribe to.
+    /// Operation: "subscribe" for market channel.
+    pub operation: String,
+    /// Asset IDs (token IDs). Serialized as "assets_ids" per Polymarket CLOB API.
+    #[serde(rename = "assets_ids")]
     pub assets: Vec<String>,
 }
 
 impl WsSubscribeRequest {
-    /// Create a new market subscription request.
+    /// Create a market subscription request (operation + assets_ids; use after connected to /ws/market).
     pub fn market(token_ids: Vec<String>) -> Self {
         Self {
-            msg_type: "subscribe".to_string(),
-            channel: WsChannel::Market,
+            operation: "subscribe".to_string(),
             assets: token_ids,
         }
     }
 
-    /// Create a new user subscription request.
+    /// Create a user subscription request (for /ws/user channel; may use markets in future).
     pub fn user(token_ids: Vec<String>) -> Self {
         Self {
-            msg_type: "subscribe".to_string(),
-            channel: WsChannel::User,
+            operation: "subscribe".to_string(),
             assets: token_ids,
         }
     }
 }
 
-/// Unsubscribe request for WebSocket.
+/// Unsubscribe request for WebSocket (market channel).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsUnsubscribeRequest {
-    /// Message type (always "unsubscribe").
-    #[serde(rename = "type")]
-    pub msg_type: String,
-    /// Channel to unsubscribe from.
-    pub channel: WsChannel,
-    /// Assets (token IDs) to unsubscribe from.
+    /// Operation: "unsubscribe".
+    pub operation: String,
+    #[serde(rename = "assets_ids")]
     pub assets: Vec<String>,
 }
 
@@ -82,8 +96,28 @@ impl WsUnsubscribeRequest {
     /// Create a new market unsubscribe request.
     pub fn market(token_ids: Vec<String>) -> Self {
         Self {
-            msg_type: "unsubscribe".to_string(),
-            channel: WsChannel::Market,
+            operation: "unsubscribe".to_string(),
+            assets: token_ids,
+        }
+    }
+}
+
+/// Initial subscription message sent upon connecting to /ws/market.
+/// Per Polymarket docs: send {"type": "market", "assets_ids": [...]} on open.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsInitialMarketRequest {
+    /// Channel type: "market" (sent on connect).
+    #[serde(rename = "type")]
+    pub channel_type: String,
+    #[serde(rename = "assets_ids")]
+    pub assets: Vec<String>,
+}
+
+impl WsInitialMarketRequest {
+    /// Create initial market subscription (use as first message after connecting to /ws/market).
+    pub fn new(token_ids: Vec<String>) -> Self {
+        Self {
+            channel_type: "market".to_string(),
             assets: token_ids,
         }
     }
@@ -105,20 +139,22 @@ impl WsBookLevel {
     }
 }
 
-/// Order book update from WebSocket.
+/// Order book update from WebSocket (event_type: "book").
+/// Polymarket sends `bids`/`asks` and `timestamp` as string in milliseconds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsBookUpdate {
     /// Asset (token ID) this update is for.
     pub asset_id: String,
-    /// Market ID.
+    /// Market (condition ID).
     pub market: String,
-    /// Bid level changes.
+    /// Bid levels (same as doc response).
     pub bids: Vec<WsBookLevel>,
-    /// Ask level changes.
+    /// Ask levels (same as doc response).
     pub asks: Vec<WsBookLevel>,
-    /// Timestamp of update (microseconds since epoch).
+    /// Timestamp in milliseconds (API sends as string).
+    #[serde(deserialize_with = "deserialize_timestamp")]
     pub timestamp: i64,
-    /// Hash for consistency verification.
+    /// Hash summary of orderbook content.
     #[serde(default)]
     pub hash: Option<String>,
 }
@@ -129,9 +165,9 @@ impl WsBookUpdate {
         self.bids.is_empty() && self.asks.is_empty()
     }
 
-    /// Get timestamp in milliseconds.
+    /// Timestamp in milliseconds (Polymarket sends ms).
     pub fn timestamp_ms(&self) -> i64 {
-        self.timestamp / 1000
+        self.timestamp
     }
 }
 
@@ -236,9 +272,11 @@ pub enum WsMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum WsOutgoingMessage {
-    /// Subscribe request.
+    /// Initial subscription on connect to /ws/market: {"type": "market", "assets_ids": [...]}.
+    InitialMarket(WsInitialMarketRequest),
+    /// Subscribe to more assets (after connected): {"operation": "subscribe", "assets_ids": [...]}.
     Subscribe(WsSubscribeRequest),
-    /// Unsubscribe request.
+    /// Unsubscribe: {"operation": "unsubscribe", "assets_ids": [...]}.
     Unsubscribe(WsUnsubscribeRequest),
     /// Ping message.
     Ping { ping: bool },
@@ -295,15 +333,14 @@ mod tests {
     #[test]
     fn test_subscribe_request_market() {
         let req = WsSubscribeRequest::market(vec!["token_123".to_string()]);
-        assert_eq!(req.msg_type, "subscribe");
-        assert_eq!(req.channel, WsChannel::Market);
+        assert_eq!(req.operation, "subscribe");
         assert_eq!(req.assets, vec!["token_123"]);
     }
 
     #[test]
     fn test_subscribe_request_user() {
         let req = WsSubscribeRequest::user(vec!["token_123".to_string(), "token_456".to_string()]);
-        assert_eq!(req.channel, WsChannel::User);
+        assert_eq!(req.operation, "subscribe");
         assert_eq!(req.assets.len(), 2);
     }
 
@@ -311,8 +348,8 @@ mod tests {
     fn test_subscribe_request_serialization() {
         let req = WsSubscribeRequest::market(vec!["token_123".to_string()]);
         let json = serde_json::to_string(&req).unwrap();
-        assert!(json.contains("\"type\":\"subscribe\""));
-        assert!(json.contains("\"channel\":\"market\""));
+        assert!(json.contains("\"operation\":\"subscribe\""));
+        assert!(json.contains("\"assets_ids\""), "Polymarket CLOB expects assets_ids");
         assert!(json.contains("token_123"));
     }
 
@@ -321,8 +358,17 @@ mod tests {
     #[test]
     fn test_unsubscribe_request() {
         let req = WsUnsubscribeRequest::market(vec!["token_123".to_string()]);
-        assert_eq!(req.msg_type, "unsubscribe");
-        assert_eq!(req.channel, WsChannel::Market);
+        assert_eq!(req.operation, "unsubscribe");
+        assert_eq!(req.assets, vec!["token_123"]);
+    }
+
+    #[test]
+    fn test_initial_market_serialization() {
+        let req = WsInitialMarketRequest::new(vec!["token_123".to_string()]);
+        let json = serde_json::to_string(&req).unwrap();
+        assert!(json.contains("\"type\":\"market\""));
+        assert!(json.contains("\"assets_ids\""));
+        assert!(json.contains("token_123"));
     }
 
     // ==================== WsBookLevel Tests ====================
@@ -351,7 +397,7 @@ mod tests {
             market: "mkt_123".to_string(),
             bids: vec![],
             asks: vec![],
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
             hash: None,
         };
         assert!(update.is_empty());
@@ -367,7 +413,7 @@ mod tests {
                 size: dec!(100),
             }],
             asks: vec![],
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
             hash: None,
         };
         assert!(!update.is_empty());
@@ -380,7 +426,7 @@ mod tests {
             market: "mkt_123".to_string(),
             bids: vec![],
             asks: vec![],
-            timestamp: 1700000000000000, // microseconds
+            timestamp: 1700000000000, // microseconds
             hash: None,
         };
         assert_eq!(update.timestamp_ms(), 1700000000000); // milliseconds
@@ -396,7 +442,7 @@ mod tests {
             price: dec!(0.65),
             size: dec!(100),
             side: Side::Buy,
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
         assert_eq!(trade.notional_value(), dec!(65));
     }
@@ -409,7 +455,7 @@ mod tests {
             price: dec!(0.65),
             size: dec!(100),
             side: Side::Buy,
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
         assert_eq!(trade.timestamp_ms(), 1700000000000);
     }
@@ -426,7 +472,7 @@ mod tests {
             original_size: dec!(100),
             size_matched: dec!(40),
             status: "live".to_string(),
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
         assert_eq!(order.remaining_size(), dec!(60));
         assert!(!order.is_filled());
@@ -442,7 +488,7 @@ mod tests {
             original_size: dec!(100),
             size_matched: dec!(100),
             status: "matched".to_string(),
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
         assert!(order.is_filled());
     }
@@ -462,8 +508,8 @@ mod tests {
             "token_123".to_string(),
         ]));
         let json = serde_json::to_string(&msg).unwrap();
-        assert!(json.contains("subscribe"));
-        assert!(json.contains("market"));
+        assert!(json.contains("\"operation\":\"subscribe\""));
+        assert!(json.contains("\"assets_ids\""));
     }
 
     // ==================== Serialization Round-trip Tests ====================
@@ -481,7 +527,7 @@ mod tests {
                 price: dec!(0.65),
                 size: dec!(150),
             }],
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
             hash: Some("abc123".to_string()),
         };
 
@@ -502,7 +548,7 @@ mod tests {
             price: dec!(0.65),
             size: dec!(100),
             side: Side::Sell,
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
 
         let json = serde_json::to_string(&trade).unwrap();
@@ -522,7 +568,7 @@ mod tests {
             original_size: dec!(100),
             size_matched: dec!(50),
             status: "live".to_string(),
-            timestamp: 1700000000000000,
+            timestamp: 1700000000000,
         };
 
         let json = serde_json::to_string(&order).unwrap();
