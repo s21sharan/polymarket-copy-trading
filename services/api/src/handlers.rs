@@ -18,7 +18,7 @@ use crate::types::{
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
     CreateSessionKeyResponse, DeleteRelationshipQuery, LeaderDeltaResponse, LeaderResponse,
     ListRelationshipsQuery, RelationshipDetail, RelationshipListItem, RelationshipStatusResponse,
-    SessionKeyPolicyResponse, UpdateRelationshipRequest,
+    SessionKeyPolicyResponse, TestOrderRequest, TestOrderResponse, UpdateRelationshipRequest,
 };
 use signing::{compute_policy_hash, SessionKeyPolicy};
 
@@ -552,5 +552,130 @@ pub async fn health_check() -> Json<serde_json::Value> {
     Json(json!({
         "status": "ok",
         "service": "api"
+    }))
+}
+
+/// Place a test order directly to Redis (bypasses leader flow).
+///
+/// This endpoint is for testing session key authorization and order placement
+/// without needing a leader to trigger the trade.
+///
+/// The order will be published to the `execution.order_intent.v1` Redis stream,
+/// which will be picked up by the running order_router service.
+pub async fn place_test_order(
+    State(pool): State<PgPool>,
+    Json(req): Json<TestOrderRequest>,
+) -> Result<Json<TestOrderResponse>> {
+    // 1. Validate the relationship exists
+    let relationship = db::get_relationship(&pool, req.relationship_id).await?;
+
+    // 2. Check relationship is ACTIVE
+    if relationship.status != "ACTIVE" {
+        return Err(ApiError::Validation(format!(
+            "Relationship must be ACTIVE to place orders (current: {})",
+            relationship.status
+        )));
+    }
+
+    // 3. Validate session key is set
+    if relationship.session_key_id.is_none() {
+        return Err(ApiError::Validation(
+            "Relationship has no session key configured".to_string(),
+        ));
+    }
+
+    // 4. Validate side
+    let side = match req.side.to_uppercase().as_str() {
+        "BUY" => "BUY",
+        "SELL" => "SELL",
+        _ => {
+            return Err(ApiError::Validation(
+                "side must be 'BUY' or 'SELL'".to_string(),
+            ))
+        }
+    };
+
+    // 5. Validate price (0 < price < 1)
+    if req.limit_price <= Decimal::ZERO || req.limit_price >= Decimal::ONE {
+        return Err(ApiError::Validation(
+            "limit_price must be between 0 and 1 exclusive".to_string(),
+        ));
+    }
+
+    // 6. Validate size
+    if req.size <= Decimal::ZERO {
+        return Err(ApiError::Validation(
+            "size must be greater than zero".to_string(),
+        ));
+    }
+
+    // 7. Get Redis URL from environment
+    let redis_url = std::env::var("REDIS_URL").map_err(|_| {
+        ApiError::Config("REDIS_URL is required for test orders".to_string())
+    })?;
+
+    // 8. Connect to Redis
+    let client = redis::Client::open(redis_url.as_str()).map_err(|e| {
+        ApiError::Internal(format!("Failed to create Redis client: {}", e))
+    })?;
+    let mut conn = client.get_multiplexed_async_connection().await.map_err(|e| {
+        ApiError::Internal(format!("Failed to connect to Redis: {}", e))
+    })?;
+
+    // 9. Build OrderIntentV1
+    let client_order_id = Uuid::new_v4();
+    let plan_id = Uuid::new_v4(); // Synthetic plan ID for test orders
+    let expires_at_ms = (Utc::now().timestamp_millis()) + 60_000; // 60 seconds from now
+    let max_slippage_bps = req.max_slippage_bps.unwrap_or(75);
+
+    let order_intent = serde_json::json!({
+        "schema": "OrderIntentV1",
+        "client_order_id": client_order_id,
+        "plan_id": plan_id,
+        "relationship_id": req.relationship_id,
+        "market_id": req.market_id,
+        "token_id": req.token_id,
+        "side": side,
+        "size": req.size.to_string(),
+        "order_type": "FAK",
+        "limit_price": req.limit_price.to_string(),
+        "max_slippage_bps": max_slippage_bps,
+        "expires_at_ms": expires_at_ms
+    });
+
+    let payload = serde_json::to_string(&order_intent).map_err(|e| {
+        ApiError::Internal(format!("Failed to serialize order intent: {}", e))
+    })?;
+
+    // 10. Publish to Redis stream
+    let stream_id: String = redis::cmd("XADD")
+        .arg("execution.order_intent.v1")
+        .arg("*")
+        .arg("payload")
+        .arg(&payload)
+        .query_async(&mut conn)
+        .await
+        .map_err(|e| ApiError::Internal(format!("Failed to publish to Redis: {}", e)))?;
+
+    tracing::info!(
+        client_order_id = %client_order_id,
+        relationship_id = %req.relationship_id,
+        market_id = %req.market_id,
+        token_id = %req.token_id,
+        side = %side,
+        size = %req.size,
+        limit_price = %req.limit_price,
+        stream_id = %stream_id,
+        "Published test order to Redis"
+    );
+
+    Ok(Json(TestOrderResponse {
+        client_order_id,
+        plan_id,
+        stream_id,
+        message: format!(
+            "Order published to Redis. The order_router will process it. Check order status via GET /copy/{}/status",
+            req.relationship_id
+        ),
     }))
 }

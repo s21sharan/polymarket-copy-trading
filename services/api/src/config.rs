@@ -16,6 +16,9 @@ pub struct Config {
     /// Postgres connection string.
     pub database_url: String,
 
+    /// Redis connection string (optional, for test order endpoint).
+    pub redis_url: Option<String>,
+
     /// API server host.
     pub host: String,
 
@@ -32,6 +35,7 @@ impl Config {
     /// Optional environment variables:
     /// - `API_HOST`: Server host (default: "0.0.0.0")
     /// - `API_PORT`: Server port (default: 3000)
+    /// - `REDIS_URL`: Redis connection string (for test order endpoint)
     pub fn from_env() -> Result<Self> {
         let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| ApiError::Config("DATABASE_URL is required".to_string()))?;
@@ -43,6 +47,8 @@ impl Config {
             database_url = database_url.replace(":6543", ":5432");
         }
 
+        let redis_url = env::var("REDIS_URL").ok();
+
         let host = env::var("API_HOST").unwrap_or_else(|_| DEFAULT_HOST.to_string());
 
         let port = env::var("API_PORT")
@@ -52,6 +58,7 @@ impl Config {
 
         Ok(Self {
             database_url,
+            redis_url,
             host,
             port,
         })

@@ -48,9 +48,10 @@ services:
     container_name: copytrading-api
     command: ["./api"]
     ports:
-      - "3000:3001"
+      - "3001:3001"
     environment:
       - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379
       - API_HOST=0.0.0.0
       - API_PORT=3001
       - POLYGON_RPC_URL=${POLYGON_RPC_URL:-https://polygon-rpc.com}

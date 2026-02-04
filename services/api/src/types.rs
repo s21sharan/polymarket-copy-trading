@@ -237,3 +237,44 @@ pub struct LeaderDeltaResponse {
     pub payload: serde_json::Value,
     pub observed_at: DateTime<Utc>,
 }
+
+/// Request to place a test order (bypasses leader flow).
+#[derive(Debug, Clone, Deserialize)]
+pub struct TestOrderRequest {
+    /// Copy relationship ID to use for the order.
+    pub relationship_id: Uuid,
+
+    /// Market ID (condition ID from Polymarket).
+    pub market_id: String,
+
+    /// Token ID (specific outcome token).
+    pub token_id: String,
+
+    /// Order side: "BUY" or "SELL".
+    pub side: String,
+
+    /// Order size in tokens.
+    pub size: Decimal,
+
+    /// Limit price (0.0 to 1.0).
+    pub limit_price: Decimal,
+
+    /// Optional max slippage in basis points (default: 75).
+    pub max_slippage_bps: Option<u32>,
+}
+
+/// Response after submitting a test order.
+#[derive(Debug, Clone, Serialize)]
+pub struct TestOrderResponse {
+    /// Client order ID (use this to track the order).
+    pub client_order_id: Uuid,
+
+    /// Plan ID (synthetic, for tracking).
+    pub plan_id: Uuid,
+
+    /// Redis stream ID where the order was published.
+    pub stream_id: String,
+
+    /// Message indicating the order was published.
+    pub message: String,
+}

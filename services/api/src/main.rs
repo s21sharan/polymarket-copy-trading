@@ -101,6 +101,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/copy/:id", delete(handlers::delete_relationship))
         .route("/session-keys", post(handlers::create_session_key))
         .route("/magic-sessions", post(handlers::create_magic_session))
+        .route("/test/order", post(handlers::place_test_order))
         .layer(
             ServiceBuilder::new()
                 .layer(TraceLayer::new_for_http())
