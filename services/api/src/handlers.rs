@@ -622,9 +622,13 @@ pub async fn place_test_order(
         ApiError::Internal(format!("Failed to connect to Redis: {}", e))
     })?;
 
-    // 9. Build OrderIntentV1
+    // 9. Ensure market and market_token exist (satisfies orders FKs), then create plan row
+    db::ensure_market(&pool, &req.market_id).await?;
+    db::ensure_market_token(&pool, &req.token_id, &req.market_id).await?;
     let client_order_id = Uuid::new_v4();
-    let plan_id = Uuid::new_v4(); // Synthetic plan ID for test orders
+    let plan_id = Uuid::new_v4();
+    db::create_test_rebalance_plan(&pool, plan_id, req.relationship_id).await?;
+
     let expires_at_ms = (Utc::now().timestamp_millis()) + 60_000; // 60 seconds from now
     let max_slippage_bps = req.max_slippage_bps.unwrap_or(75);
 

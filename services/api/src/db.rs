@@ -659,6 +659,62 @@ pub async fn is_magic_session_active(pool: &PgPool, magic_session_id: Uuid) -> R
     Ok(revoked_at.is_none())
 }
 
+/// Ensure a market row exists (for test orders; satisfies orders.market_id FK).
+pub async fn ensure_market(pool: &PgPool, market_id: &str) -> Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO markets (id, question, is_active, created_at, updated_at)
+        VALUES ($1, 'Test order market', true, NOW(), NOW())
+        ON CONFLICT (id) DO NOTHING
+        "#,
+    )
+    .bind(market_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Ensure a market_token row exists (for test orders; satisfies orders.token_id FK).
+pub async fn ensure_market_token(
+    pool: &PgPool,
+    token_id: &str,
+    market_id: &str,
+) -> Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO market_tokens (token_id, market_id, outcome, decimals)
+        VALUES ($1, $2, 'OTHER', 6)
+        ON CONFLICT (token_id) DO NOTHING
+        "#,
+    )
+    .bind(token_id)
+    .bind(market_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Insert a synthetic rebalance plan for test orders (satisfies orders.plan_id FK).
+pub async fn create_test_rebalance_plan(
+    pool: &PgPool,
+    plan_id: Uuid,
+    relationship_id: Uuid,
+) -> Result<()> {
+    let payload = serde_json::json!({ "test_order": true });
+    sqlx::query(
+        r#"
+        INSERT INTO rebalance_plans (id, relationship_id, reason, payload, created_at)
+        VALUES ($1, $2, 'manual_rebalance'::plan_reason, $3, NOW())
+        "#,
+    )
+    .bind(plan_id)
+    .bind(relationship_id)
+    .bind(&payload)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Get relationship status with recent plans and orders.
 pub async fn get_relationship_status(
     pool: &PgPool,
