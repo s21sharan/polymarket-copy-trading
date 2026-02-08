@@ -36,9 +36,15 @@ const SIGNATURE_TYPE_EOA: u8 = 0;
 /// The order format follows Polymarket's CTF Exchange specification:
 /// - Domain: "Polymarket CTF Exchange" v1 on Polygon (chainId 137)
 /// - Order struct with 12 fields including maker/taker amounts, expiration, etc.
+///
+/// # Arguments
+/// * `intent` - The order intent with all order parameters
+/// * `follower_wallet` - The maker address (Safe address for Magic users)
+/// * `signer_address` - The address that will sign this order (session key address for Magic users, or same as follower_wallet for EOA)
 pub fn build_typed_data_for_order(
     intent: &OrderIntentV1,
     follower_wallet: &str,
+    signer_address: &str,
 ) -> Result<TypedData> {
     // Convert side to uint8 (0 = BUY, 1 = SELL)
     let side: u8 = match intent.side {
@@ -94,7 +100,7 @@ pub fn build_typed_data_for_order(
         message: serde_json::json!({
             "salt": salt.to_string(),
             "maker": follower_wallet,
-            "signer": follower_wallet,
+            "signer": signer_address,
             "taker": OPERATOR_ADDRESS,
             "tokenId": intent.token_id,
             "makerAmount": maker_amount.to_string(),
@@ -177,7 +183,8 @@ mod tests {
         };
 
         let wallet = "0x1234567890123456789012345678901234567890";
-        let typed_data = build_typed_data_for_order(&intent, wallet).unwrap();
+        let signer = "0xabcdef1234567890abcdef1234567890abcdef12";
+        let typed_data = build_typed_data_for_order(&intent, wallet, signer).unwrap();
 
         // Verify domain
         assert_eq!(
@@ -205,7 +212,7 @@ mod tests {
         );
         assert_eq!(
             typed_data.message.get("signer").unwrap().as_str().unwrap(),
-            wallet
+            signer
         );
         assert_eq!(
             typed_data.message.get("taker").unwrap().as_str().unwrap(),
@@ -235,7 +242,8 @@ mod tests {
         };
 
         let wallet = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
-        let typed_data = build_typed_data_for_order(&intent, wallet).unwrap();
+        // For this test, use same address for signer (simulating EOA user)
+        let typed_data = build_typed_data_for_order(&intent, wallet, wallet).unwrap();
 
         assert_eq!(
             typed_data.message.get("side").unwrap().as_u64().unwrap(),

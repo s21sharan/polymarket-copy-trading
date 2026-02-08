@@ -5,6 +5,13 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Request to get or create a leader by proxy address (e.g. paste from user).
+#[derive(Debug, Clone, Deserialize)]
+pub struct GetOrCreateLeaderByAddressRequest {
+    /// Leader proxy / wallet address (0x...).
+    pub leader_proxy_addr: String,
+}
+
 /// Request to create a copy relationship.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateRelationshipRequest {
@@ -84,6 +91,8 @@ pub struct UpdateRelationshipRequest {
     pub max_total_exposure_usdc: Option<Decimal>,
     pub max_daily_loss_usdc: Option<Decimal>,
     pub max_slippage_bps: Option<i32>,
+    /// Set a new session key for this relationship (e.g. after creating and authorizing a new key).
+    pub session_key_id: Option<Uuid>,
 }
 
 /// Request to create a session key.

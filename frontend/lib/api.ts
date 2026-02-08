@@ -170,6 +170,14 @@ export async function getLeaders(): Promise<Leader[]> {
   return apiRequest<Leader[]>('/leaders');
 }
 
+/** Get or create a leader by wallet/proxy address. Use when user pastes an address. */
+export async function getOrCreateLeaderByAddress(leaderProxyAddr: string): Promise<Leader> {
+  return apiRequest<Leader>('/leaders/by-address', {
+    method: 'POST',
+    body: JSON.stringify({ leader_proxy_addr: leaderProxyAddr.trim() }),
+  });
+}
+
 export async function getRelationshipStatus(
   relationshipId: string
 ): Promise<RelationshipStatus> {
@@ -217,6 +225,8 @@ export interface UpdateRelationshipRequest {
   max_total_exposure_usdc?: number;
   max_daily_loss_usdc?: number;
   max_slippage_bps?: number;
+  /** Set a new session key for this relationship (e.g. after creating and authorizing a new key). */
+  session_key_id?: string;
 }
 
 export async function updateRelationship(
@@ -258,4 +268,12 @@ export interface LeaderDelta {
 
 export async function getLeaderDeltas(leaderId: string): Promise<LeaderDelta[]> {
   return apiRequest<LeaderDelta[]>(`/leaders/${leaderId}/deltas`);
+}
+
+/** Repair a session key's policy snapshot from its linked relationship. Fixes "Policy hash mismatch" for existing keys. */
+export async function repairSessionKeyPolicy(sessionKeyId: string): Promise<{ session_key_id: string; message: string }> {
+  return apiRequest<{ session_key_id: string; message: string }>(
+    `/session-keys/${sessionKeyId}/repair-policy`,
+    { method: 'POST' }
+  );
 }

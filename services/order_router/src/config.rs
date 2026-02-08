@@ -55,9 +55,9 @@ impl Config {
     /// - `CONSUMER_NAME`: Consumer name (default: "order_router")
     /// - `READ_BLOCK_MS`: Block time for XREADGROUP (default: 5000)
     /// - `CLOB_REST_URL`: CLOB REST API URL (default: "https://clob.polymarket.com")
-    /// - `POLY_API_KEY`: Polymarket API key
-    /// - `POLY_SECRET`: Polymarket API secret
-    /// - `POLY_PASSPHRASE`: Polymarket API passphrase
+    /// - `POLYMARKET_BUILDER_API_KEY`: Polymarket Builder API key
+    /// - `POLYMARKET_BUILDER_SECRET`: Polymarket Builder API secret
+    /// - `POLYMARKET_BUILDER_PASSPHRASE`: Polymarket Builder API passphrase
     /// - `MAGIC_SIGNER_SERVICE_URL`: Magic signer service URL (default: http://localhost:3001)
     pub fn from_env() -> Result<Self> {
         let mut database_url = env::var("DATABASE_URL")
@@ -81,9 +81,9 @@ impl Config {
             .unwrap_or_else(|_| DEFAULT_CLOB_REST_URL.to_string());
 
         // Polymarket API credentials (optional but needed for real trading)
-        let poly_api_key = env::var("POLY_API_KEY").ok().map(|s| s.trim().to_string());
-        let poly_api_secret = env::var("POLY_SECRET").ok().map(|s| s.trim().to_string());
-        let poly_api_passphrase = env::var("POLY_PASSPHRASE").ok().map(|s| s.trim().to_string());
+        let poly_api_key = env::var("POLYMARKET_BUILDER_API_KEY").ok().map(|s| s.trim().to_string());
+        let poly_api_secret = env::var("POLYMARKET_BUILDER_SECRET").ok().map(|s| s.trim().to_string());
+        let poly_api_passphrase = env::var("POLYMARKET_BUILDER_PASSPHRASE").ok().map(|s| s.trim().to_string());
 
         // Magic signer service URL (optional, defaults to localhost)
         let magic_signer_service_url = env::var("MAGIC_SIGNER_SERVICE_URL")

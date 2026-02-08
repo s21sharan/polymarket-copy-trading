@@ -286,10 +286,17 @@ export default function WalletProvider({ children }: { children: React.ReactNode
     const magic = getMagic();
     if (!magic) return;
     await magic.user.logout();
+    
+    // Clear wallet state
     setEoaAddress(undefined);
     setSafeAddress(undefined);
     setWalletClient(undefined);
     setEthersSigner(undefined);
+    
+    // Clear any cached credentials and session data
+    // Note: We don't clear Safe-specific credentials here since the user might reconnect
+    // with the same account. The credentials are keyed by Safe address so they won't conflict.
+    console.log("Wallet disconnected");
   }, []);
 
   const refreshSafeAddress = useCallback(async () => {

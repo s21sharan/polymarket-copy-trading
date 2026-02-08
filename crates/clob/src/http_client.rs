@@ -1,7 +1,10 @@
 //! HTTP implementation of the CLOB REST client.
 
 use async_trait::async_trait;
-use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD, URL_SAFE},
+    Engine,
+};
 use hmac::{Hmac, Mac};
 use reqwest::Client;
 use rust_decimal::Decimal;
@@ -35,6 +38,11 @@ pub struct HttpClientConfig {
     pub api_secret: Option<String>,
     /// API passphrase for authentication.
     pub api_passphrase: Option<String>,
+    /// Funder address (wallet that holds funds, e.g., Safe address).
+    pub funder_address: Option<String>,
+    /// Signer address (EOA that signs requests, e.g., Magic EOA).
+    /// This is sent in the POLY_ADDRESS header for authenticated requests.
+    pub signer_address: Option<String>,
 }
 
 impl Default for HttpClientConfig {
@@ -45,6 +53,8 @@ impl Default for HttpClientConfig {
             api_key: None,
             api_secret: None,
             api_passphrase: None,
+            funder_address: None,
+            signer_address: None,
         }
     }
 }
@@ -69,6 +79,19 @@ impl HttpClientConfig {
         self.api_key = Some(api_key);
         self.api_secret = Some(api_secret);
         self.api_passphrase = Some(api_passphrase);
+        self
+    }
+
+    /// Set the funder address (wallet that holds funds, e.g., Safe address).
+    pub fn funder(mut self, address: String) -> Self {
+        self.funder_address = Some(address);
+        self
+    }
+
+    /// Set the signer address (EOA that signs requests, e.g., Magic EOA).
+    /// This is sent in the POLY_ADDRESS header for L2 authenticated requests.
+    pub fn signer(mut self, address: String) -> Self {
+        self.signer_address = Some(address);
         self
     }
 }
@@ -125,10 +148,14 @@ impl HttpClobClient {
             ClobError::Auth("API secret not configured".to_string())
         })?;
 
-        // Decode base64 secret
-        let secret_bytes = BASE64.decode(secret).map_err(|e| {
-            ClobError::Auth(format!("Failed to decode API secret: {}", e))
-        })?;
+        // Decode base64 secret (Polymarket may give URL-safe base64 with - and _)
+        let secret_bytes = BASE64
+            .decode(secret.trim())
+            .or_else(|_| URL_SAFE.decode(secret.trim()))
+            .or_else(|_| URL_SAFE_NO_PAD.decode(secret.trim()))
+            .map_err(|e| {
+                ClobError::Auth(format!("Failed to decode API secret: {}", e))
+            })?;
 
         // Get current timestamp in seconds
         let timestamp = chrono::Utc::now().timestamp().to_string();
@@ -142,8 +169,11 @@ impl HttpClobClient {
         })?;
         mac.update(message.as_bytes());
 
-        // Get signature and encode as base64
-        let signature = BASE64.encode(mac.finalize().into_bytes());
+        // Get signature and encode as URL-safe base64 (Polymarket requirement)
+        // First encode as standard base64, then convert to URL-safe by replacing + with - and / with _
+        let signature = BASE64.encode(mac.finalize().into_bytes())
+            .replace('+', "-")
+            .replace('/', "_");
 
         Ok((timestamp, signature))
     }
@@ -164,11 +194,19 @@ impl HttpClobClient {
         let passphrase = self.config.api_passphrase.as_ref().unwrap();
         let (timestamp, signature) = self.sign_request(method, path, body)?;
 
-        Ok(builder
-            .header("POLY-API-KEY", api_key)
-            .header("POLY-SIGNATURE", signature)
-            .header("POLY-TIMESTAMP", timestamp)
-            .header("POLY-PASSPHRASE", passphrase))
+        let mut builder = builder
+            .header("POLY_API_KEY", api_key)
+            .header("POLY_SIGNATURE", signature)
+            .header("POLY_TIMESTAMP", timestamp)
+            .header("POLY_PASSPHRASE", passphrase);
+
+        // Add POLY_ADDRESS header if signer address is set
+        // This is the EOA that owns the API credentials (e.g., Magic EOA)
+        if let Some(signer) = &self.config.signer_address {
+            builder = builder.header("POLY_ADDRESS", signer);
+        }
+
+        Ok(builder)
     }
 }
 

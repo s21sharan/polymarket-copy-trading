@@ -154,10 +154,13 @@ export default function useOnboarding() {
         }
       }
 
-      // Create session key
+      // Create session key with risk limits
       const sessionKey = await createSessionKey({
         follower_wallet_address: safeAddress,
         expiry_days: 7,
+        max_per_market_usdc: parseFloat(state.maxPerTrade),
+        max_total_exposure_usdc: parseFloat(state.maxTotalExposure),
+        max_daily_loss_usdc: parseFloat(state.dailyLossLimit),
       });
 
       // Compute policy hash
@@ -187,7 +190,7 @@ export default function useOnboarding() {
       // Authorize session key on-chain
       await authorizeSessionKey(sessionKey.public_key, policyHash, expiryTimestamp);
 
-      // Create relationship
+      // Create relationship with session key
       const relationship = await createRelationship({
         follower_wallet: safeAddress,
         leader_id: state.selectedLeaderId,
@@ -197,6 +200,7 @@ export default function useOnboarding() {
         max_daily_loss_usdc: parseFloat(state.dailyLossLimit),
         max_slippage_bps: 75,
         min_liquidity_usdc: 500,
+        session_key_id: sessionKey.session_key_id,
       });
 
       // Activate relationship

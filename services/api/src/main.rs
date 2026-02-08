@@ -92,6 +92,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/health", get(handlers::health_check))
         .route("/leaders", get(handlers::get_leaders))
+        .route("/leaders/by-address", post(handlers::get_or_create_leader_by_address))
         .route("/leaders/:id/deltas", get(handlers::get_leader_deltas))
         .route("/copy", get(handlers::list_relationships).post(handlers::create_relationship))
         .route("/copy/:id/activate", post(handlers::activate_relationship))
@@ -100,6 +101,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/copy/:id", patch(handlers::update_relationship))
         .route("/copy/:id", delete(handlers::delete_relationship))
         .route("/session-keys", post(handlers::create_session_key))
+        .route("/session-keys/:id/repair-policy", post(handlers::repair_session_key_policy))
         .route("/magic-sessions", post(handlers::create_magic_session))
         .route("/test/order", post(handlers::place_test_order))
         .layer(

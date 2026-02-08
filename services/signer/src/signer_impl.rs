@@ -5,9 +5,10 @@ use sqlx::PgPool;
 use std::sync::Arc;
 use uuid::Uuid;
 
+use alloy::primitives::U256;
 use crate::db::{
-    build_policy_from_relationship, get_encrypted_private_key, get_relationship_for_key,
-    get_session_key,
+    build_policy_from_relationship, get_encrypted_private_key, get_policy_snapshot,
+    get_relationship_for_key, get_session_key,
 };
 use crate::encryption::{decrypt_private_key, EncryptionError};
 use crate::error::SignerServiceError;
@@ -86,20 +87,26 @@ impl signing::Signer for SignerService {
         // First validate the key
         let key = self.validate_key(key_id).await?;
 
-        // Fetch the relationship to verify policy hash
-        let relationship = get_relationship_for_key(&self.db, key_id)
-            .await
-            .map_err(|e| {
-                SigningError::SigningFailed(format!(
-                    "Failed to fetch relationship for key {}: {}",
-                    key_id, e
-                ))
-            })?;
+        // Verify policy hash: prefer stored policy_snapshot (exact payload used at key creation);
+        // fall back to current relationship for legacy keys without snapshot.
+        let computed_hash = match get_policy_snapshot(&self.db, key_id).await.map_err(|e| {
+            SigningError::SigningFailed(format!("Failed to fetch policy snapshot: {}", e))
+        })? {
+            Some(snapshot) => signing::compute_policy_hash(&snapshot),
+            None => {
+                let relationship = get_relationship_for_key(&self.db, key_id)
+                    .await
+                    .map_err(|e| {
+                        SigningError::SigningFailed(format!(
+                            "Failed to fetch relationship for key {}: {}",
+                            key_id, e
+                        ))
+                    })?;
+                let policy = build_policy_from_relationship(&relationship);
+                signing::compute_policy_hash(&policy)
+            }
+        };
 
-        // Build policy from relationship and verify hash matches
-        let policy = build_policy_from_relationship(&relationship);
-        let computed_hash = signing::compute_policy_hash(&policy);
-        
         if !computed_hash.eq_ignore_ascii_case(&key.policy_hash) {
             return Err(SigningError::PolicyHashMismatch);
         }
@@ -366,23 +373,33 @@ impl SignerService {
                 encoded[12..].copy_from_slice(&addr_bytes);
                 Ok(encoded)
             }
+            "uint8" => {
+                let n = value.as_u64()
+                    .or_else(|| value.as_str().and_then(|s| s.parse().ok()))
+                    .ok_or_else(|| SigningError::InvalidTypedData("uint8 must be number or numeric string".to_string()))?;
+                if n > 255 {
+                    return Err(SigningError::InvalidTypedData("uint8 out of range".to_string()));
+                }
+                let mut encoded = [0u8; 32];
+                encoded[31] = n as u8;
+                Ok(encoded)
+            }
             "uint256" | "uint" => {
                 let num_str = if let Some(s) = value.as_str() {
-                    s
+                    s.to_string()
                 } else if let Some(n) = value.as_u64() {
-                    // Convert to string for parsing
-                    let num = n as u128;
-                    let mut encoded = [0u8; 32];
-                    encoded[16..].copy_from_slice(&num.to_be_bytes());
-                    return Ok(encoded);
+                    n.to_string()
                 } else {
                     return Err(SigningError::InvalidTypedData("Uint256 must be string or number".to_string()));
                 };
-                let num = num_str.parse::<u128>()
-                    .map_err(|_| SigningError::InvalidTypedData("Invalid uint256".to_string()))?;
-                let mut encoded = [0u8; 32];
-                encoded[16..].copy_from_slice(&num.to_be_bytes());
-                Ok(encoded)
+                // Use alloy U256 for full 256-bit integer support
+                let num_str_clean = num_str.trim();
+                let num = U256::from_str_radix(num_str_clean, 10)
+                    .map_err(|e| {
+                        tracing::error!("Failed to parse uint256 from string '{}': {}", num_str, e);
+                        SigningError::InvalidTypedData(format!("Invalid uint256: {} - input: '{}'", e, num_str))
+                    })?;
+                Ok(num.to_be_bytes::<32>())
             }
             "string" => {
                 let str_val = value.as_str()

@@ -6,6 +6,10 @@ import { useWallet } from "../providers/WalletContext";
 const RELAY_URL = "https://relayer-v2.polymarket.com/";
 const CHAIN_ID = 137;
 
+// RelayerTxType values (from builder-relayer-client)
+// SAFE = "SAFE", PROXY = "PROXY"
+const RELAYER_TX_TYPE_SAFE = "SAFE";
+
 // Get the base URL for API routes
 const getApiUrl = () => {
   if (typeof window !== "undefined") {
@@ -27,6 +31,13 @@ export default function useRelayClient() {
         url: getApiUrl(),
       },
     });
-    return new RelayClient(RELAY_URL, CHAIN_ID, ethersSigner, builderConfig);
+    // Use SAFE wallet type - this matches how we deploy the wallet
+    return new RelayClient(
+      RELAY_URL,
+      CHAIN_ID,
+      ethersSigner,
+      builderConfig,
+      RELAYER_TX_TYPE_SAFE as any
+    );
   }, [ethersSigner]);
 }

@@ -57,6 +57,39 @@ pub async fn get_session_key(pool: &PgPool, key_id: &Uuid) -> Result<SessionKey>
     })
 }
 
+/// Get the stored policy snapshot for a session key (if any).
+/// When present, the signer uses this to verify policy_hash instead of recomputing from the relationship.
+pub async fn get_policy_snapshot(
+    pool: &PgPool,
+    key_id: &Uuid,
+) -> Result<Option<SessionKeyPolicy>> {
+    let row = sqlx::query(
+        r#"
+        SELECT policy_snapshot
+        FROM session_keys
+        WHERE id = $1
+        "#,
+    )
+    .bind(key_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let val: Option<serde_json::Value> = row.get("policy_snapshot");
+    let Some(v) = val else {
+        return Ok(None);
+    };
+    match serde_json::from_value(v) {
+        Ok(policy) => Ok(Some(policy)),
+        Err(e) => Err(SignerServiceError::Config(format!(
+            "Invalid policy_snapshot for key {}: {}",
+            key_id, e
+        ))),
+    }
+}
+
 /// Get encrypted private key for a session key.
 pub async fn get_encrypted_private_key(
     pool: &PgPool,

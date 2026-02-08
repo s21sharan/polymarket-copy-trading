@@ -5,33 +5,129 @@ use crate::types::SignedOrderV1;
 use clob::{ClobClient, PostOrderParams, PostOrderResponse};
 
 /// Submit a signed order to the CLOB REST API.
+/// 
+/// `owner_override` - If provided, use this address as the order owner instead of
+/// the follower_proxy_wallet. This is needed for Magic Safe users where the API
+/// credentials are owned by the EOA (Magic address) but the maker is the Safe.
 pub async fn submit_order<C: ClobClient>(
     client: &C,
     signed_order: &SignedOrderV1,
+    owner_override: Option<&str>,
 ) -> Result<PostOrderResponse> {
-    // Build order JSON payload
-    // The CLOB API expects the order in a specific format
-    // For MVP, we'll construct it from SignedOrderV1
-    let order_json = serde_json::json!({
-        "typedData": signed_order.typed_data,
-        "signature": signed_order.signature,
-        "maker": signed_order.follower_proxy_wallet,
-        "clientOrderId": signed_order.client_order_id.to_string(),
-    });
-
-    // Extract order type from typed_data message (or use default)
-    let order_type = signed_order
+    // Extract the message fields from typed_data
+    // Polymarket expects the order fields flattened, not nested in typedData
+    let message = signed_order
         .typed_data
         .get("message")
-        .and_then(|m| m.get("orderType"))
+        .ok_or_else(|| OrderRouterError::InvalidOrder("Missing message in typed_data".to_string()))?;
+
+    // Extract required fields from the message
+    let salt = message.get("salt")
         .and_then(|v| v.as_str())
-        .unwrap_or("FAK");
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(0);
+    
+    let maker = message.get("maker")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&signed_order.follower_proxy_wallet);
+    
+    let signer = message.get("signer")
+        .and_then(|v| v.as_str())
+        .unwrap_or(&signed_order.follower_proxy_wallet);
+    
+    let taker = message.get("taker")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0x0000000000000000000000000000000000000000");
+    
+    let token_id = message.get("tokenId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    
+    let maker_amount = message.get("makerAmount")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0");
+    
+    let taker_amount = message.get("takerAmount")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0");
+    
+    let expiration = message.get("expiration")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0");
+    
+    let nonce = message.get("nonce")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0");
+    
+    let fee_rate_bps = message.get("feeRateBps")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0");
+    
+    // Side: 0 = BUY, 1 = SELL
+    let side_num = message.get("side")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let side = if side_num == 0 { "BUY" } else { "SELL" };
+    
+    let signature_type = message.get("signatureType")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as i32;
+
+    // Build order JSON in Polymarket's expected format
+    // Reference: https://github.com/Polymarket/clob-client/blob/main/src/utilities.ts
+    let order_json = serde_json::json!({
+        "salt": salt,
+        "maker": maker,
+        "signer": signer,
+        "taker": taker,
+        "tokenId": token_id,
+        "makerAmount": maker_amount,
+        "takerAmount": taker_amount,
+        "side": side,
+        "expiration": expiration,
+        "nonce": nonce,
+        "feeRateBps": fee_rate_bps,
+        "signatureType": signature_type,
+        "signature": signed_order.signature,
+    });
+
+    // The owner must be the API key owner. For Magic Safe users, this is the EOA (magic_eoa_address),
+    // not the Safe (follower_proxy_wallet). The maker in the order is still the Safe.
+    // Convert to lowercase for consistency - Polymarket accepts lowercase addresses
+    let owner = owner_override
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(|| signed_order.follower_proxy_wallet.to_lowercase());
+
+    tracing::info!(
+        owner = %owner,
+        maker = %maker,
+        signer = %signer,
+        owner_override = ?owner_override,
+        "Submitting order to CLOB"
+    );
 
     let params = PostOrderParams {
-        order: order_json,
-        owner: signed_order.follower_proxy_wallet.clone(),
-        order_type: order_type.to_string(),
+        order: order_json.clone(),
+        owner: owner.clone(),
+        order_type: "GTC".to_string(), // Use GTC as default, FAK is deprecated
     };
+
+    // Full request body for debugging
+    let full_request = serde_json::json!({
+        "order": order_json,
+        "owner": owner,
+        "orderType": "GTC"
+    });
+
+    tracing::debug!(
+        order_json = %serde_json::to_string_pretty(&order_json).unwrap_or_default(),
+        "Order JSON payload"
+    );
+    
+    tracing::info!(
+        full_request = %serde_json::to_string(&full_request).unwrap_or_default(),
+        "Full CLOB POST /order request body"
+    );
 
     client
         .post_order(params)
@@ -136,7 +232,7 @@ mod tests {
             signed_at_ms: 1730000002000,
         };
 
-        let result = submit_order(&client, &signed_order).await;
+        let result = submit_order(&client, &signed_order, None).await;
         assert!(result.is_ok());
         let response = result.unwrap();
         assert!(response.success);
@@ -160,7 +256,7 @@ mod tests {
             signed_at_ms: 1730000002000,
         };
 
-        let result = submit_order(&client, &signed_order).await;
+        let result = submit_order(&client, &signed_order, None).await;
         assert!(result.is_ok());
         let response = result.unwrap();
         assert!(!response.success);

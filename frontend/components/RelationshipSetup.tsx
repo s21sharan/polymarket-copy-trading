@@ -6,6 +6,7 @@ import {
   createRelationship,
   activateRelationship,
   getLeaders,
+  getOrCreateLeaderByAddress,
   type Leader,
 } from "../lib/api";
 
@@ -39,6 +40,8 @@ export default function RelationshipSetup({
   const [isCreating, setIsCreating] = useState(false);
   const [isActivating, setIsActivating] = useState(false);
   const [error, setError] = useState<string>();
+  const [pastedLeaderAddress, setPastedLeaderAddress] = useState("");
+  const [isResolvingAddress, setIsResolvingAddress] = useState(false);
 
   useEffect(() => {
     loadLeaders();
@@ -91,6 +94,26 @@ export default function RelationshipSetup({
 
   const canCreateRelationship = Boolean(sessionKeyId && sessionKeyAuthorized && selectedLeaderId);
 
+  const handleUsePastedAddress = async () => {
+    const addr = pastedLeaderAddress.trim();
+    if (!addr) {
+      setError("Enter a leader wallet address");
+      return;
+    }
+    setIsResolvingAddress(true);
+    setError(undefined);
+    try {
+      const leader = await getOrCreateLeaderByAddress(addr);
+      setSelectedLeaderId(leader.id);
+      setPastedLeaderAddress("");
+      await loadLeaders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to add leader by address");
+    } finally {
+      setIsResolvingAddress(false);
+    }
+  };
+
   const handleActivateRelationship = async () => {
     if (!relationshipId) {
       setError("No relationship to activate");
@@ -125,7 +148,7 @@ export default function RelationshipSetup({
           className={inputClass}
         >
           {leaders.length === 0 ? (
-            <option value="">Loading...</option>
+            <option value="">No leaders yet — paste an address below</option>
           ) : (
             leaders.map((leader) => (
               <option key={leader.id} value={leader.id}>
@@ -134,6 +157,31 @@ export default function RelationshipSetup({
             ))
           )}
         </select>
+      </div>
+      <div>
+        <label htmlFor="pasteLeader" className={labelClass}>Or paste leader wallet address</label>
+        <div className="flex gap-2">
+          <input
+            id="pasteLeader"
+            type="text"
+            placeholder="0x..."
+            value={pastedLeaderAddress}
+            onChange={(e) => setPastedLeaderAddress(e.target.value)}
+            disabled={isCreating || isActivating || isResolvingAddress}
+            className={inputClass}
+          />
+          <button
+            type="button"
+            onClick={handleUsePastedAddress}
+            disabled={isCreating || isActivating || isResolvingAddress || !pastedLeaderAddress.trim()}
+            className="h-11 px-4 rounded-lg border border-[#404040] text-[#fafafa] text-sm font-medium hover:bg-[#262626] whitespace-nowrap disabled:opacity-50 disabled:pointer-events-none"
+          >
+            {isResolvingAddress ? "Adding…" : "Use this address"}
+          </button>
+        </div>
+        <p className="text-[#737373] text-xs mt-1">
+          Paste any leader wallet/proxy address; it will be added to the list if not already present.
+        </p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">

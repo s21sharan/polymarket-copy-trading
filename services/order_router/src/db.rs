@@ -208,31 +208,12 @@ pub struct MagicSessionCredentials {
     pub safe_proxy_address: String,
 }
 
-/// Get Magic session credentials from relationship.
-pub async fn get_magic_session_credentials(
+/// Get Magic session credentials from relationship, if present.
+/// Returns None for session-key-only relationships (no magic_session_id).
+pub async fn get_magic_session_credentials_optional(
     pool: &PgPool,
     relationship_id: Uuid,
-) -> Result<MagicSessionCredentials> {
-    // #region agent log
-    let log_data = serde_json::json!({
-        "sessionId": "debug-session",
-        "runId": "run1",
-        "hypothesisId": "B",
-        "location": "order_router/src/db.rs:get_magic_session_credentials",
-        "message": "Getting Magic session credentials",
-        "data": {"relationship_id": relationship_id.to_string()},
-        "timestamp": chrono::Utc::now().timestamp_millis()
-    });
-    let _ = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/Users/hmac/Workspace/polymarket-copy-trading/.cursor/debug.log")
-        .and_then(|mut f| {
-            use std::io::Write;
-            writeln!(f, "{}", serde_json::to_string(&log_data).unwrap_or_default())
-        });
-    // #endregion
-
+) -> Result<Option<MagicSessionCredentials>> {
     let row = sqlx::query(
         r#"
         SELECT ms.clob_api_key, ms.clob_api_secret, ms.clob_api_passphrase,
@@ -246,9 +227,9 @@ pub async fn get_magic_session_credentials(
     .fetch_optional(pool)
     .await?;
 
-    let row = row.ok_or_else(|| OrderRouterError::MissingField(
-        format!("Magic session credentials not found for relationship {}", relationship_id)
-    ))?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
 
     let credentials = MagicSessionCredentials {
         api_key: row.get("clob_api_key"),
@@ -257,45 +238,26 @@ pub async fn get_magic_session_credentials(
         magic_eoa_address: row.get("magic_eoa_address"),
         safe_proxy_address: row.get("safe_proxy_address"),
     };
-
-    // #region agent log
-    let log_data = serde_json::json!({
-        "sessionId": "debug-session",
-        "runId": "run1",
-        "hypothesisId": "B",
-        "location": "order_router/src/db.rs:get_magic_session_credentials",
-        "message": "Retrieved Magic session credentials",
-        "data": {
-            "relationship_id": relationship_id.to_string(),
-            "has_api_key": !credentials.api_key.is_empty(),
-            "has_api_secret": !credentials.api_secret.is_empty(),
-            "magic_eoa": credentials.magic_eoa_address.clone()
-        },
-        "timestamp": chrono::Utc::now().timestamp_millis()
-    });
-    let _ = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open("/Users/hmac/Workspace/polymarket-copy-trading/.cursor/debug.log")
-        .and_then(|mut f| {
-            use std::io::Write;
-            writeln!(f, "{}", serde_json::to_string(&log_data).unwrap_or_default())
-        });
-    // #endregion
-
-    Ok(credentials)
+    Ok(Some(credentials))
 }
 
-/// Get session key ID for a relationship (for Magic Safe users).
+/// Session key info needed for signing.
+pub struct SessionKeyInfo {
+    pub id: Uuid,
+    pub public_key: String, // Ethereum address of the session key
+}
+
+/// Get session key info (ID and public key) for a relationship (for Magic Safe users).
 pub async fn get_relationship_session_key(
     pool: &PgPool,
     relationship_id: Uuid,
-) -> Result<Uuid> {
+) -> Result<SessionKeyInfo> {
     let row = sqlx::query(
         r#"
-        SELECT session_key_id
-        FROM copy_relationships
-        WHERE id = $1
+        SELECT cr.session_key_id, sk.public_key
+        FROM copy_relationships cr
+        JOIN session_keys sk ON sk.id = cr.session_key_id
+        WHERE cr.id = $1
         "#,
     )
     .bind(relationship_id)
@@ -303,14 +265,16 @@ pub async fn get_relationship_session_key(
     .await?;
 
     let row = row.ok_or_else(|| OrderRouterError::MissingField(
-        format!("Relationship {} not found", relationship_id)
+        format!("Relationship {} not found or no session key", relationship_id)
     ))?;
 
-    let session_key_id: Option<Uuid> = row.get("session_key_id");
+    let session_key_id: Uuid = row.get("session_key_id");
+    let public_key: String = row.get("public_key");
     
-    session_key_id.ok_or_else(|| OrderRouterError::MissingField(
-        format!("Session key not found for relationship {}", relationship_id)
-    ))
+    Ok(SessionKeyInfo {
+        id: session_key_id,
+        public_key,
+    })
 }
 
 /// Get follower wallet address for a relationship.

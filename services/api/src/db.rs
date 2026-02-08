@@ -42,6 +42,60 @@ pub async fn get_leaders(pool: &PgPool) -> Result<Vec<LeaderResponse>> {
     Ok(leaders)
 }
 
+/// Get or create a leader by proxy address.
+/// If no leader exists with this address, inserts one (source = 'onchain', is_active = true).
+pub async fn get_or_create_leader_by_proxy_addr(
+    pool: &PgPool,
+    leader_proxy_addr: &str,
+) -> Result<LeaderResponse> {
+    let addr = leader_proxy_addr.trim();
+    if addr.is_empty() {
+        return Err(ApiError::Validation(
+            "leader_proxy_addr is required".to_string(),
+        ));
+    }
+
+    // Try existing
+    let row = sqlx::query(
+        r#"
+        SELECT id, display_name, leader_proxy_addr, is_active
+        FROM leaders
+        WHERE leader_proxy_addr = $1
+        "#,
+    )
+    .bind(addr)
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(row) = row {
+        return Ok(LeaderResponse {
+            id: row.get("id"),
+            display_name: row.get("display_name"),
+            leader_proxy_addr: row.get("leader_proxy_addr"),
+            is_active: row.get("is_active"),
+        });
+    }
+
+    // Insert new leader
+    let row = sqlx::query(
+        r#"
+        INSERT INTO leaders (leader_proxy_addr, source, is_active)
+        VALUES ($1, 'onchain', true)
+        RETURNING id, display_name, leader_proxy_addr, is_active
+        "#,
+    )
+    .bind(addr)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(LeaderResponse {
+        id: row.get("id"),
+        display_name: row.get("display_name"),
+        leader_proxy_addr: row.get("leader_proxy_addr"),
+        is_active: row.get("is_active"),
+    })
+}
+
 /// Get a single leader by ID.
 pub async fn get_leader_by_id(pool: &PgPool, leader_id: Uuid) -> Result<LeaderResponse> {
     let row = sqlx::query(
@@ -573,6 +627,7 @@ pub async fn create_session_key(
     policy_hash: String,
     valid_until: chrono::DateTime<Utc>,
     private_key_encrypted: Option<String>,
+    policy_snapshot: Option<serde_json::Value>,
 ) -> Result<Uuid> {
     let row = sqlx::query(
         r#"
@@ -583,9 +638,10 @@ pub async fn create_session_key(
             valid_from,
             valid_until,
             policy_hash,
-            private_key_encrypted
+            private_key_encrypted,
+            policy_snapshot
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING id
         "#,
     )
@@ -596,10 +652,58 @@ pub async fn create_session_key(
     .bind(valid_until)
     .bind(policy_hash)
     .bind(private_key_encrypted)
+    .bind(policy_snapshot)
     .fetch_one(pool)
     .await?;
 
     Ok(row.get("id"))
+}
+
+/// Get relationship ID linked to a session key (if any).
+pub async fn get_relationship_id_for_session_key(
+    pool: &PgPool,
+    session_key_id: Uuid,
+) -> Result<Option<Uuid>> {
+    let row = sqlx::query(
+        r#"
+        SELECT id
+        FROM copy_relationships
+        WHERE session_key_id = $1
+        LIMIT 1
+        "#,
+    )
+    .bind(session_key_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|r| r.get("id")))
+}
+
+/// Update policy_snapshot and policy_hash for a session key (repair legacy keys).
+pub async fn update_session_key_policy_snapshot(
+    pool: &PgPool,
+    session_key_id: Uuid,
+    policy_snapshot: serde_json::Value,
+    policy_hash: String,
+) -> Result<()> {
+    let result = sqlx::query(
+        r#"
+        UPDATE session_keys
+        SET policy_snapshot = $1, policy_hash = $2
+        WHERE id = $3
+        "#,
+    )
+    .bind(policy_snapshot)
+    .bind(&policy_hash)
+    .bind(session_key_id)
+    .execute(pool)
+    .await?;
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound(format!(
+            "Session key {} not found",
+            session_key_id
+        )));
+    }
+    Ok(())
 }
 
 /// Create a Magic Safe session.
@@ -657,6 +761,25 @@ pub async fn is_magic_session_active(pool: &PgPool, magic_session_id: Uuid) -> R
 
     let revoked_at: Option<chrono::DateTime<Utc>> = row.get("revoked_at");
     Ok(revoked_at.is_none())
+}
+
+/// Get the latest active magic_session for a wallet (by wallet_id).
+pub async fn get_latest_magic_session_for_wallet(pool: &PgPool, wallet_id: Uuid) -> Result<Option<Uuid>> {
+    let row = sqlx::query(
+        r#"
+        SELECT id
+        FROM magic_sessions
+        WHERE follower_wallet_id = $1
+          AND revoked_at IS NULL
+        ORDER BY created_at DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(wallet_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|r| r.get("id")))
 }
 
 /// Ensure a market row exists (for test orders; satisfies orders.market_id FK).
@@ -861,6 +984,29 @@ pub async fn get_session_key_details(
     let policy_hash: String = row.get("policy_hash");
 
     Ok((public_key, policy_hash))
+}
+
+/// Get follower wallet ID for a session key (for ownership checks).
+pub async fn get_session_key_follower_wallet_id(
+    pool: &PgPool,
+    session_key_id: Uuid,
+) -> Result<Uuid> {
+    let row = sqlx::query(
+        r#"
+        SELECT follower_wallet_id
+        FROM session_keys
+        WHERE id = $1
+        "#,
+    )
+    .bind(session_key_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| {
+        ApiError::NotFound(format!("Session key {} not found", session_key_id))
+    })?;
+
+    Ok(row.get("follower_wallet_id"))
 }
 
 /// Get follower wallet address for a session key (for ownership checks).

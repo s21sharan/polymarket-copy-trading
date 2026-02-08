@@ -16,9 +16,10 @@ use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
     ActivateRelationshipRequest, CreateMagicSessionRequest, CreateMagicSessionResponse,
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
-    CreateSessionKeyResponse, DeleteRelationshipQuery, LeaderDeltaResponse, LeaderResponse,
-    ListRelationshipsQuery, RelationshipDetail, RelationshipListItem, RelationshipStatusResponse,
-    SessionKeyPolicyResponse, TestOrderRequest, TestOrderResponse, UpdateRelationshipRequest,
+    CreateSessionKeyResponse, DeleteRelationshipQuery, GetOrCreateLeaderByAddressRequest,
+    LeaderDeltaResponse, LeaderResponse, ListRelationshipsQuery, RelationshipDetail,
+    RelationshipListItem, RelationshipStatusResponse, SessionKeyPolicyResponse, TestOrderRequest,
+    TestOrderResponse, UpdateRelationshipRequest,
 };
 use signing::{compute_policy_hash, SessionKeyPolicy};
 
@@ -26,6 +27,18 @@ use signing::{compute_policy_hash, SessionKeyPolicy};
 pub async fn get_leaders(State(pool): State<PgPool>) -> Result<Json<Vec<LeaderResponse>>> {
     let leaders = db::get_leaders(&pool).await?;
     Ok(Json(leaders))
+}
+
+/// Get or create a leader by proxy address. Use when user pastes a wallet address.
+pub async fn get_or_create_leader_by_address(
+    State(pool): State<PgPool>,
+    Json(req): Json<GetOrCreateLeaderByAddressRequest>,
+) -> Result<Json<LeaderResponse>> {
+    let normalized = contracts::normalize_address(&req.leader_proxy_addr)
+        .map_err(|e| ApiError::Validation(format!("Invalid leader address: {}", e)))?;
+    let addr_str = normalized.to_string();
+    let leader = db::get_or_create_leader_by_proxy_addr(&pool, &addr_str).await?;
+    Ok(Json(leader))
 }
 
 /// Get leader deltas (position changes) for a specific leader.
@@ -138,6 +151,17 @@ pub async fn create_relationship(
     // Link the verified session key to the relationship
     db::link_session_key_to_relationship(&pool, relationship_id, session_key_id).await?;
 
+    // Link any existing magic_session for this wallet to the relationship
+    // This ensures CLOB API credentials are available for order submission
+    if let Some(magic_session_id) = db::get_latest_magic_session_for_wallet(&pool, wallet_id).await? {
+        tracing::info!(
+            relationship_id = %relationship_id,
+            magic_session_id = %magic_session_id,
+            "Linking existing magic_session to relationship"
+        );
+        db::link_magic_session_to_relationship(&pool, relationship_id, magic_session_id).await?;
+    }
+
     Ok(Json(CreateRelationshipResponse {
         relationship_id,
         status: "PAUSED".to_string(),
@@ -167,7 +191,8 @@ pub async fn create_session_key(
         Err(e) => return Err(e),
     };
 
-    let expiry_days = req.expiry_days.unwrap_or(7);
+    // Use fixed expiry_days=7 so policy hash matches signer (signer uses hardcoded 7).
+    let expiry_days = 7u32;
     let valid_until = Utc::now() + Duration::days(expiry_days as i64);
 
     // Get risk limits from relationship or from request (when creating key before relationship)
@@ -255,6 +280,11 @@ pub async fn create_session_key(
         None
     };
 
+    // Store exact policy JSON so signer can verify hash from same inputs (avoids mismatch if relationship limits change later).
+    let policy_snapshot = serde_json::to_value(&policy).map_err(|e| {
+        ApiError::Internal(format!("Failed to serialize policy for snapshot: {}", e))
+    })?;
+
     // Create session key in database
     let session_key_id = db::create_session_key(
         &pool,
@@ -264,6 +294,7 @@ pub async fn create_session_key(
         policy_hash,
         valid_until,
         private_key_encrypted,
+        Some(policy_snapshot),
     )
     .await?;
 
@@ -519,12 +550,59 @@ pub async fn list_relationships(
     Ok(Json(list))
 }
 
-/// Update a relationship (allocation and risk limits).
+/// Repair a session key's policy snapshot from its linked relationship.
+/// Use this for legacy keys that have no policy_snapshot or get "Policy hash mismatch"
+/// (e.g. after relationship risk limits were updated). Sets policy_snapshot and policy_hash
+/// from the relationship's current limits so the signer can verify.
+pub async fn repair_session_key_policy(
+    State(pool): State<PgPool>,
+    Path(session_key_id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>> {
+    let rel_id = db::get_relationship_id_for_session_key(&pool, session_key_id)
+        .await?
+        .ok_or_else(|| {
+            ApiError::Validation(
+                "Session key is not linked to a relationship".to_string(),
+            )
+        })?;
+    let (max_per_market, max_total, max_daily_loss) =
+        db::get_relationship_risk_limits(&pool, rel_id).await?;
+    let policy = SessionKeyPolicy {
+        max_per_market_usdc: max_per_market,
+        max_total_exposure_usdc: max_total,
+        max_daily_loss_usdc: max_daily_loss,
+        allowed_operations: vec!["trade".to_string()],
+        expiry_days: 7,
+    };
+    let policy_snapshot = serde_json::to_value(&policy).map_err(|e| {
+        ApiError::Internal(format!("Failed to serialize policy: {}", e))
+    })?;
+    let policy_hash = compute_policy_hash(&policy);
+    db::update_session_key_policy_snapshot(&pool, session_key_id, policy_snapshot, policy_hash)
+        .await?;
+    Ok(Json(json!({
+        "session_key_id": session_key_id,
+        "message": "Policy snapshot and hash updated from relationship. Signing should now succeed."
+    })))
+}
+
+/// Update a relationship (allocation, risk limits, or session key).
 pub async fn update_relationship(
     State(pool): State<PgPool>,
     Path(relationship_id): Path<Uuid>,
     Json(req): Json<UpdateRelationshipRequest>,
 ) -> Result<Json<RelationshipDetail>> {
+    // If setting a new session key, verify it belongs to the relationship's follower then link.
+    if let Some(session_key_id) = req.session_key_id {
+        let rel = db::get_relationship(&pool, relationship_id).await?;
+        let key_wallet_id = db::get_session_key_follower_wallet_id(&pool, session_key_id).await?;
+        if key_wallet_id != rel.follower_wallet_id {
+            return Err(ApiError::Validation(
+                "session_key_id must belong to the relationship's follower wallet".to_string(),
+            ));
+        }
+        db::link_session_key_to_relationship(&pool, relationship_id, session_key_id).await?;
+    }
     let updated = db::update_relationship(
         &pool,
         relationship_id,

@@ -7,6 +7,7 @@ import {
   pauseRelationship,
   updateRelationship,
   deleteRelationship,
+  repairSessionKeyPolicy,
   type RelationshipListItem,
   type UpdateRelationshipRequest,
 } from "@/lib/api";
@@ -26,6 +27,7 @@ export default function RelationshipsList() {
   const [editForm, setEditForm] = useState<UpdateRelationshipRequest>({});
   const [lastActivateFailedId, setLastActivateFailedId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [repairingKeyId, setRepairingKeyId] = useState<string | null>(null);
 
   const fetchList = useCallback(async () => {
     if (!safeAddress) return;
@@ -130,6 +132,20 @@ export default function RelationshipsList() {
 
   const handleDeleteCancel = () => {
     setDeleteConfirmId(null);
+  };
+
+  const handleRepairSessionKey = async (sessionKeyId: string) => {
+    setRepairingKeyId(sessionKeyId);
+    setError(undefined);
+    try {
+      await repairSessionKeyPolicy(sessionKeyId);
+      setError(undefined);
+      await fetchList();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to repair session key");
+    } finally {
+      setRepairingKeyId(null);
+    }
   };
 
   if (loading) {
@@ -351,6 +367,17 @@ export default function RelationshipsList() {
                   >
                     Edit
                   </button>
+                  {rel.session_key_id && (
+                    <button
+                      type="button"
+                      onClick={() => handleRepairSessionKey(rel.session_key_id!)}
+                      disabled={actingId !== null || repairingKeyId !== null}
+                      title="Fix 'Policy hash mismatch' by syncing this key's policy from the relationship"
+                      className="h-9 px-3 rounded-full border border-[#404040] text-[#f59e0b] text-xs font-medium hover:bg-[#262626] hover:text-[#fbbf24] disabled:opacity-50"
+                    >
+                      {repairingKeyId === rel.session_key_id ? "Repairing…" : "Repair session key"}
+                    </button>
+                  )}
                 </div>
               </>
             )}
