@@ -9,13 +9,12 @@ import { QRCodeSVG } from "qrcode.react";
 
 export default function OnboardingWizard() {
   const router = useRouter();
-  const { state, handleStep1, handleStep2, handleStep3, handleStep4, updateField, checkModuleStatus, getModuleAddress, enableModule, setStep, clearModuleBlock } = useOnboarding();
+  const { state, handleStep1, handleStep2, handleStep3Complete } = useOnboarding();
   const { eoaAddress, safeAddress, magicAvailable, isConnecting } = useWallet();
   const { balance, isLoading: balanceLoading, refresh } = useUsdcBalance(safeAddress);
   const [emailInput, setEmailInput] = useState("");
   const [copied, setCopied] = useState(false);
   const hasTriggeredStep2 = useRef(false);
-  const hasCheckedStep4Module = useRef(false);
 
   // Auto-proceed to step 2 setup when wallet is connected
   useEffect(() => {
@@ -49,32 +48,6 @@ export default function OnboardingWizard() {
     await handleStep1(emailInput);
   };
 
-  // When entering step 4, if module is already enabled, go straight to dashboard
-  useEffect(() => {
-    if (state.currentStep !== 4) {
-      hasCheckedStep4Module.current = false;
-      return;
-    }
-    if (!safeAddress) return;
-    if (hasCheckedStep4Module.current) return;
-    hasCheckedStep4Module.current = true;
-    let cancelled = false;
-    (async () => {
-      try {
-        const isEnabled = await checkModuleStatus();
-        if (!cancelled && isEnabled) {
-          clearModuleBlock();
-          router.push("/dashboard");
-        }
-      } catch {
-        // Keep showing step 4
-      } finally {
-        if (!cancelled) hasCheckedStep4Module.current = false;
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [state.currentStep, safeAddress, checkModuleStatus, clearModuleBlock, router]);
-
   const copyAddress = async () => {
     if (!safeAddress) return;
     try {
@@ -100,10 +73,6 @@ export default function OnboardingWizard() {
         <div className={`wizard-step ${state.currentStep >= 3 ? "active" : ""}`}>
           <span className="wizard-step-number">3</span>
           <span className="wizard-step-label">Fund Account</span>
-        </div>
-        <div className={`wizard-step ${state.currentStep >= 4 ? "active" : ""}`}>
-          <span className="wizard-step-number">4</span>
-          <span className="wizard-step-label">Configure</span>
         </div>
       </div>
 
@@ -332,346 +301,19 @@ export default function OnboardingWizard() {
                 </button>
                 <button
                   className="button"
-                  onClick={handleStep3}
+                  onClick={() => {
+                    handleStep3Complete();
+                    router.push("/dashboard");
+                  }}
                   disabled={balanceLoading}
                 >
-                  Continue
+                  Go to Dashboard
                 </button>
               </div>
             </div>
           </div>
         )}
 
-        {state.currentStep === 4 && (
-          <div className="wizard-step-content">
-            <h2>Enable SessionKeyModule</h2>
-            <p className="muted">Enable the module on your Safe wallet, then you'll go to the dashboard</p>
-            
-            {(state.moduleNotEnabled !== false) ? (
-              <div style={{ 
-                padding: "20px", 
-                background: "#fff3cd", 
-                borderRadius: "8px", 
-                marginBottom: "20px",
-                border: "1px solid #ffc107",
-                color: "#856404"
-              }}>
-                <p style={{ margin: "0 0 16px 0", fontWeight: "bold", fontSize: "16px", color: "#856404" }}>
-                  ⚠️ Enable SessionKeyModule on Your Safe
-                </p>
-                <p style={{ margin: "0 0 16px 0", fontSize: "14px", lineHeight: "1.6", color: "#856404" }}>
-                  Before you can start trading, you need to enable the SessionKeyModule on your Safe wallet. 
-                  We'll try to enable it automatically, but if that fails due to rate limits or Safe configuration, 
-                  you can enable it manually via Safe UI.
-                </p>
-                {state.error && (
-                  <div style={{ 
-                    padding: "16px", 
-                    background: state.error.includes("SAFE_NOT_DEPLOYED") ? "#f8d7da" : "#fff3cd",
-                    borderRadius: "8px", 
-                    marginBottom: "20px",
-                    border: state.error.includes("SAFE_NOT_DEPLOYED") ? "1px solid #f5c6cb" : "1px solid #ffc107",
-                    color: state.error.includes("SAFE_NOT_DEPLOYED") ? "#721c24" : "#856404"
-                  }}>
-                    <p style={{ margin: "0 0 12px 0", fontSize: "14px", fontWeight: "600" }}>
-                      {state.error.includes("SAFE_NOT_DEPLOYED") ? "⚠️ Safe Wallet Not Deployed" : "⚠️ Manual Module Enablement Required"}
-                    </p>
-                    {state.error.includes("SAFE_NOT_DEPLOYED") ? (
-                      <div>
-                        <p style={{ margin: "0 0 12px 0", fontSize: "13px" }}>
-                          Your Safe wallet needs to be deployed first. Click the button below to go back to Step 2 and complete the account setup.
-                        </p>
-                        <button
-                          onClick={() => {
-                            setStep(2);
-                          }}
-                          style={{
-                            padding: "8px 16px",
-                            background: "#721c24",
-                            color: "white",
-                            border: "none",
-                            borderRadius: "6px",
-                            cursor: "pointer",
-                            fontSize: "12px",
-                            fontWeight: "600"
-                          }}
-                        >
-                          Go to Step 2: Setup Account
-                        </button>
-                      </div>
-                    ) : state.error.includes("PROGRAMMATIC_ENABLE_FAILED") || state.error.includes("MANUAL_ENABLE_REQUIRED") || state.error.includes("Safe UI") || state.error.includes("app.safe.global") || state.error.includes("GS031") ? (
-                      <div>
-                        {state.error.includes("PROGRAMMATIC_ENABLE_FAILED") && state.error.includes("npm install") ? (
-                          <>
-                            <p style={{ margin: "0 0 16px 0", fontSize: "13px", lineHeight: "1.6", fontWeight: "600" }}>
-                              ⚠️ Safe SDK Packages Need to be Installed
-                            </p>
-                            <p style={{ margin: "0 0 16px 0", fontSize: "13px", lineHeight: "1.6" }}>
-                              To enable the module programmatically, Safe SDK packages need to be installed:
-                            </p>
-                            <div style={{ 
-                              padding: "12px", 
-                              background: "#f8f9fa", 
-                              borderRadius: "6px", 
-                              marginBottom: "16px",
-                              border: "1px solid #dee2e6"
-                            }}>
-                              <code style={{ 
-                                fontSize: "13px", 
-                                fontFamily: "monospace",
-                                color: "#212529"
-                              }}>
-                                cd frontend && npm install
-                              </code>
-                              <button
-                                onClick={() => {
-                                  navigator.clipboard.writeText("cd frontend && npm install");
-                                }}
-                                style={{
-                                  marginLeft: "8px",
-                                  padding: "4px 8px",
-                                  background: "#6c757d",
-                                  color: "white",
-                                  border: "none",
-                                  borderRadius: "4px",
-                                  cursor: "pointer",
-                                  fontSize: "11px"
-                                }}
-                              >
-                                Copy
-                              </button>
-                            </div>
-                            <p style={{ margin: "0 0 16px 0", fontSize: "13px", lineHeight: "1.6" }}>
-                              After installing, refresh this page and try again. The module will be enabled automatically.
-                            </p>
-                          </>
-                        ) : (
-                          <>
-                            <p style={{ margin: "0 0 16px 0", fontSize: "13px", lineHeight: "1.6", fontWeight: "600" }}>
-                              ⚠️ Magic Link wallets cannot be directly connected to Safe UI.
-                            </p>
-                            <p style={{ margin: "0 0 16px 0", fontSize: "13px", lineHeight: "1.6" }}>
-                              You have two options to enable the module:
-                            </p>
-                          </>
-                        )}
-                        {!(state.error.includes("PROGRAMMATIC_ENABLE_FAILED") && state.error.includes("npm install")) && (
-                          <>
-                            <div style={{ marginBottom: "20px", padding: "12px", background: "#e7f3ff", borderRadius: "6px", border: "1px solid #b3d9ff" }}>
-                              <p style={{ margin: "0 0 8px 0", fontSize: "13px", fontWeight: "600", color: "#004085" }}>
-                                OPTION 1: Use Safe Mobile App (Easiest)
-                              </p>
-                              <ol style={{ margin: "0 0 0 20px", paddingLeft: "0", fontSize: "12px", lineHeight: "1.8", color: "#004085" }}>
-                                <li>Download the <strong>Safe mobile app</strong> (iOS/Android)</li>
-                                <li>Open the app and select "Import existing Safe"</li>
-                                <li>Enter your Safe address: <code style={{ fontSize: "11px" }}>{safeAddress}</code></li>
-                                <li>Go to Settings → Modules → Add Module</li>
-                                <li>Enter this module address:</li>
-                              </ol>
-                              <div style={{ 
-                                padding: "8px", 
-                                background: "#ffffff", 
-                                borderRadius: "4px", 
-                                margin: "8px 0",
-                                border: "1px solid #b3d9ff"
-                              }}>
-                                <code style={{ 
-                                  fontSize: "12px", 
-                                  fontFamily: "monospace", 
-                                  wordBreak: "break-all",
-                                  color: "#004085"
-                                }}>
-                                  {getModuleAddress()}
-                                </code>
-                                <button
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(getModuleAddress());
-                                  }}
-                                  style={{
-                                    marginLeft: "8px",
-                                    padding: "2px 6px",
-                                    background: "#007bff",
-                                    color: "white",
-                                    border: "none",
-                                    borderRadius: "3px",
-                                    cursor: "pointer",
-                                    fontSize: "10px"
-                                  }}
-                                >
-                                  Copy
-                                </button>
-                              </div>
-                              <ol start={6} style={{ margin: "8px 0 0 20px", paddingLeft: "0", fontSize: "12px", lineHeight: "1.8", color: "#004085" }}>
-                                <li>Confirm the transaction in the app</li>
-                                <li>Come back here and click "Check if Module is Enabled"</li>
-                              </ol>
-                            </div>
-
-                            <div style={{ marginBottom: "16px", padding: "12px", background: "#fff3cd", borderRadius: "6px", border: "1px solid #ffc107" }}>
-                              <p style={{ margin: "0 0 8px 0", fontSize: "13px", fontWeight: "600", color: "#856404" }}>
-                                OPTION 2: Use Safe Web UI with Different Wallet
-                              </p>
-                              <p style={{ margin: "0 0 8px 0", fontSize: "12px", lineHeight: "1.6", color: "#856404" }}>
-                                If you have MetaMask or another wallet that can connect to Safe UI:
-                              </p>
-                              <ol style={{ margin: "0 0 0 20px", paddingLeft: "0", fontSize: "12px", lineHeight: "1.8", color: "#856404" }}>
-                                <li>Click "Open Safe UI" below</li>
-                                <li>Connect with MetaMask or another supported wallet</li>
-                                <li>Go to Settings → Modules → Add Module</li>
-                                <li>Enter the module address above</li>
-                                <li>Confirm the transaction</li>
-                              </ol>
-                              <div style={{ marginTop: "12px" }}>
-                                <a
-                                  href={`https://app.safe.global/${safeAddress}/settings/modules`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="button"
-                                  style={{ 
-                                    display: "inline-block",
-                                    padding: "8px 16px",
-                                    background: "#007bff",
-                                    color: "white",
-                                    border: "none",
-                                    borderRadius: "6px",
-                                    cursor: "pointer",
-                                    fontSize: "13px",
-                                    fontWeight: "600",
-                                    textDecoration: "none"
-                                  }}
-                                >
-                                  Open Safe UI →
-                                </a>
-                              </div>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      <p style={{ margin: "0", fontSize: "13px", whiteSpace: "pre-line" }}>
-                        {state.error}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
-                  <button
-                    className="button"
-                    onClick={async () => {
-                      try {
-                        const enabled = await enableModule();
-                        if (enabled) {
-                          clearModuleBlock();
-                          // Module is enabled, now proceed with step 4 (configure relationship)
-                          try {
-                            const relationshipId = await handleStep4();
-                            if (relationshipId) {
-                              router.push("/dashboard");
-                            }
-                          } catch (err) {
-                            // Error will be shown in state.error
-                            console.error("Failed to configure relationship:", err);
-                          }
-                        }
-                      } catch (err) {
-                        // Error will be shown in state.error
-                        console.error("Failed to enable module:", err);
-                      }
-                    }}
-                    disabled={state.isLoading}
-                    style={{ 
-                      flex: "1", 
-                      minWidth: "200px",
-                      background: "#007bff",
-                      color: "white",
-                      border: "none",
-                      fontSize: "16px",
-                      padding: "12px 24px"
-                    }}
-                  >
-                    {state.isLoading ? "Enabling Module..." : "Enable Module Automatically"}
-                  </button>
-                  {(state.error?.includes("PROGRAMMATIC_ENABLE_FAILED") || state.error?.includes("MANUAL_ENABLE_REQUIRED") || state.error?.includes("GS031") || state.error?.includes("Safe UI") || state.error?.includes("app.safe.global")) && (
-                    <button
-                      className="button"
-                      onClick={async () => {
-                        try {
-                          const isEnabled = await checkModuleStatus();
-                          if (isEnabled) {
-                            clearModuleBlock();
-                            // Module is enabled, now proceed with step 4 (configure relationship)
-                            try {
-                              const relationshipId = await handleStep4();
-                              if (relationshipId) {
-                                router.push("/dashboard");
-                              }
-                            } catch (err) {
-                              // Error will be shown in state.error
-                              console.error("Failed to configure relationship:", err);
-                            }
-                          } else {
-                            updateField("error", "Module is still not enabled. Please enable it in Safe UI first, then check again.");
-                          }
-                        } catch (err) {
-                          console.error("Failed to check module status:", err);
-                        }
-                      }}
-                      disabled={state.isLoading}
-                      style={{ 
-                        flex: "1", 
-                        minWidth: "200px",
-                        background: "#28a745",
-                        color: "white",
-                        border: "none",
-                        fontSize: "16px",
-                        padding: "12px 24px"
-                      }}
-                    >
-                      {state.isLoading ? "Checking..." : "Check if Module is Enabled"}
-                    </button>
-                  )}
-                </div>
-                <p style={{ margin: "12px 0 0 0", fontSize: "12px", color: "#856404", fontStyle: "italic" }}>
-                  {state.error?.includes("PROGRAMMATIC_ENABLE_FAILED") || state.error?.includes("MANUAL_ENABLE_REQUIRED") || state.error?.includes("GS031") || state.error?.includes("Safe UI") || state.error?.includes("app.safe.global")
-                    ? state.error?.includes("PROGRAMMATIC_ENABLE_FAILED") && state.error?.includes("npm install")
-                      ? "Safe SDK packages need to be installed. Run 'npm install' in the frontend directory, then try again."
-                      : "After enabling the module, click 'Check if Module is Enabled' to go to the dashboard."
-                    : "This will send a transaction from your wallet to enable the module. You'll need to approve it in your Magic Link wallet."}
-                </p>
-              </div>
-            ) : (
-              <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
-                <button
-                  className="button"
-                  onClick={async () => {
-                    try {
-                      const relationshipId = await handleStep4();
-                      if (relationshipId) {
-                        router.push("/dashboard");
-                      }
-                    } catch (err) {
-                      // Error will be shown in state.error
-                      console.error("Failed to configure relationship:", err);
-                    }
-                  }}
-                  disabled={state.isLoading}
-                  style={{ 
-                    flex: "1", 
-                    minWidth: "200px",
-                    background: "#28a745",
-                    color: "white",
-                    border: "none",
-                    fontSize: "16px",
-                    padding: "12px 24px"
-                  }}
-                >
-                  {state.isLoading ? "Configuring..." : "Continue to Configure"}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </div>
   );

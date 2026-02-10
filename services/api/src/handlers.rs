@@ -14,12 +14,14 @@ use crate::db;
 use crate::error::{ApiError, Result};
 use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
-    ActivateRelationshipRequest, CreateMagicSessionRequest, CreateMagicSessionResponse,
+    ActivateRelationshipRequest, ApproveSessionKeyRequest, ApproveSessionKeyResponse,
+    CreateMagicSessionRequest, CreateMagicSessionResponse,
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
     CreateSessionKeyResponse, DeleteRelationshipQuery, GetOrCreateLeaderByAddressRequest,
     LeaderDeltaResponse, LeaderResponse, ListRelationshipsQuery, RelationshipDetail,
     RelationshipListItem, RelationshipStatusResponse, SessionKeyPolicyResponse, TestOrderRequest,
-    TestOrderResponse, UpdateRelationshipRequest,
+    TestOrderResponse, UpdateRelationshipRequest, WithdrawSessionKeyRequest,
+    WithdrawSessionKeyResponse,
 };
 use signing::{compute_policy_hash, SessionKeyPolicy};
 
@@ -27,6 +29,42 @@ use signing::{compute_policy_hash, SessionKeyPolicy};
 pub async fn get_leaders(State(pool): State<PgPool>) -> Result<Json<Vec<LeaderResponse>>> {
     let leaders = db::get_leaders(&pool).await?;
     Ok(Json(leaders))
+}
+
+/// Debug: List all relationships with magic_session info (development only).
+pub async fn debug_list_all_relationships(
+    State(pool): State<PgPool>,
+) -> Result<Json<Vec<serde_json::Value>>> {
+    let items = db::list_all_relationships_debug(&pool).await?;
+    Ok(Json(items))
+}
+
+/// Debug: Fix a relationship by linking it to a specific magic_session (development only).
+pub async fn debug_fix_relationship_magic_session(
+    State(pool): State<PgPool>,
+    Json(req): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>> {
+    let relationship_id: Uuid = req
+        .get("relationship_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ApiError::Validation("relationship_id required".to_string()))?
+        .parse()
+        .map_err(|_| ApiError::Validation("Invalid relationship_id".to_string()))?;
+
+    let magic_session_id: Uuid = req
+        .get("magic_session_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| ApiError::Validation("magic_session_id required".to_string()))?
+        .parse()
+        .map_err(|_| ApiError::Validation("Invalid magic_session_id".to_string()))?;
+
+    db::debug_fix_relationship_magic_session(&pool, relationship_id, magic_session_id).await?;
+
+    Ok(Json(serde_json::json!({
+        "message": "Relationship magic_session updated",
+        "relationship_id": relationship_id.to_string(),
+        "magic_session_id": magic_session_id.to_string()
+    })))
 }
 
 /// Get or create a leader by proxy address. Use when user pastes a wallet address.
@@ -224,8 +262,9 @@ pub async fn create_session_key(
         expiry_days,
     };
 
-    // Compute policy hash
+    // Compute policy hash (returned to frontend so it can use the exact same hash on-chain)
     let policy_hash = compute_policy_hash(&policy);
+    let policy_hash_for_response = policy_hash.clone();
 
     // Generate real Ethereum keypair
     use k256::ecdsa::SigningKey;
@@ -298,6 +337,48 @@ pub async fn create_session_key(
     )
     .await?;
 
+    // Derive CLOB API credentials from Polymarket using the session key
+    let clob_base_url = std::env::var("CLOB_REST_URL")
+        .unwrap_or_else(|_| "https://clob.polymarket.com".to_string());
+
+    match crate::clob_auth::derive_clob_api_key(
+        &private_key_bytes,
+        &public_key,
+        &clob_base_url,
+    )
+    .await
+    {
+        Ok(creds) => {
+            tracing::info!(
+                session_key_id = %session_key_id,
+                api_key_prefix = %creds.api_key.chars().take(8).collect::<String>(),
+                "Derived CLOB API credentials for session key"
+            );
+            if let Err(e) = db::update_session_key_clob_credentials(
+                &pool,
+                session_key_id,
+                &creds.api_key,
+                &creds.secret,
+                &creds.passphrase,
+            )
+            .await
+            {
+                tracing::error!(
+                    session_key_id = %session_key_id,
+                    error = %e,
+                    "Failed to store CLOB credentials — session key created without CLOB creds"
+                );
+            }
+        }
+        Err(e) => {
+            tracing::error!(
+                session_key_id = %session_key_id,
+                error = %e,
+                "Failed to derive CLOB API credentials — session key created without CLOB creds"
+            );
+        }
+    }
+
     // Link to relationship if provided
     if let Some(rel_id) = req.relationship_id {
         db::link_session_key_to_relationship(&pool, rel_id, session_key_id).await?;
@@ -314,6 +395,7 @@ pub async fn create_session_key(
             allowed_operations: policy.allowed_operations,
             expiry_days: policy.expiry_days,
         },
+        policy_hash: policy_hash_for_response,
         valid_until,
     }))
 }
@@ -759,5 +841,99 @@ pub async fn place_test_order(
             "Order published to Redis. The order_router will process it. Check order status via GET /copy/{}/status",
             req.relationship_id
         ),
+    }))
+}
+
+/// Approve CTF exchanges to spend USDC.e on behalf of a session key.
+///
+/// This submits on-chain `approve(MAX_UINT256)` transactions from the session key
+/// to both CTF Exchange and NegRisk CTF Exchange contracts. The session key must
+/// have MATIC for gas. This is a one-time operation per session key.
+pub async fn approve_session_key_exchanges(
+    State(pool): State<PgPool>,
+    Json(req): Json<ApproveSessionKeyRequest>,
+) -> Result<Json<ApproveSessionKeyResponse>> {
+    // 1. Get session key private key and address
+    let (encrypted, public_key) =
+        db::get_session_key_private_key_and_address(&pool, req.session_key_id).await?;
+
+    let encrypted = encrypted.ok_or_else(|| {
+        ApiError::Validation("Session key has no encrypted private key".to_string())
+    })?;
+
+    let private_key_bytes = crate::onchain_tx::decrypt_session_key(&encrypted)?;
+
+    tracing::info!(
+        session_key_id = %req.session_key_id,
+        session_key_address = %public_key,
+        "Approving CTF exchanges for session key"
+    );
+
+    // 2. Submit approve transactions
+    let tx_hashes = crate::onchain_tx::approve_exchanges(&private_key_bytes).await?;
+
+    tracing::info!(
+        session_key_id = %req.session_key_id,
+        tx_count = tx_hashes.len(),
+        "CTF exchange approvals submitted"
+    );
+
+    Ok(Json(ApproveSessionKeyResponse {
+        session_key_address: public_key,
+        tx_hashes,
+        message: "USDC.e approval transactions submitted for CTF Exchange and NegRisk CTF Exchange".to_string(),
+    }))
+}
+
+/// Withdraw USDC.e from a session key back to a destination address (e.g., Safe).
+///
+/// If no amount is specified, withdraws the entire USDC.e balance.
+pub async fn withdraw_session_key_funds(
+    State(pool): State<PgPool>,
+    Json(req): Json<WithdrawSessionKeyRequest>,
+) -> Result<Json<WithdrawSessionKeyResponse>> {
+    // Validate destination address
+    contracts::normalize_address(&req.destination)
+        .map_err(|e| ApiError::Validation(format!("Invalid destination address: {}", e)))?;
+
+    // 1. Get session key private key and address
+    let (encrypted, public_key) =
+        db::get_session_key_private_key_and_address(&pool, req.session_key_id).await?;
+
+    let encrypted = encrypted.ok_or_else(|| {
+        ApiError::Validation("Session key has no encrypted private key".to_string())
+    })?;
+
+    let private_key_bytes = crate::onchain_tx::decrypt_session_key(&encrypted)?;
+
+    // 2. Determine amount
+    let amount: u128 = if let Some(ref amt_str) = req.amount {
+        amt_str
+            .parse::<u128>()
+            .map_err(|_| ApiError::Validation("Invalid amount".to_string()))?
+    } else {
+        // Withdraw entire balance
+        crate::onchain_tx::get_usdc_balance(&public_key).await?
+    };
+
+    if amount == 0 {
+        return Err(ApiError::Validation("Nothing to withdraw (balance is 0)".to_string()));
+    }
+
+    tracing::info!(
+        session_key_id = %req.session_key_id,
+        session_key_address = %public_key,
+        destination = %req.destination,
+        amount = amount,
+        "Withdrawing USDC.e from session key"
+    );
+
+    // 3. Submit transfer transaction
+    let tx_hash = crate::onchain_tx::transfer_usdc(&private_key_bytes, &req.destination, amount).await?;
+
+    Ok(Json(WithdrawSessionKeyResponse {
+        tx_hash,
+        amount: amount.to_string(),
+        message: format!("USDC.e transfer submitted to {}", req.destination),
     }))
 }

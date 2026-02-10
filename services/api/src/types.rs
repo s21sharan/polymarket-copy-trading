@@ -147,6 +147,10 @@ pub struct CreateSessionKeyResponse {
     pub public_key: String,
     pub key_handle: String,
     pub policy: SessionKeyPolicyResponse,
+    /// The SHA-256 hash of the canonical policy JSON (computed by the backend).
+    /// The frontend MUST use this hash when writing the session key policy on-chain,
+    /// rather than computing its own hash, to avoid serialization mismatches.
+    pub policy_hash: String,
     pub valid_until: DateTime<Utc>,
 }
 
@@ -285,5 +289,41 @@ pub struct TestOrderResponse {
     pub stream_id: String,
 
     /// Message indicating the order was published.
+    pub message: String,
+}
+
+/// Request to approve CTF exchanges to spend USDC on behalf of a session key.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ApproveSessionKeyRequest {
+    /// Session key ID.
+    pub session_key_id: Uuid,
+}
+
+/// Response after approving CTF exchanges.
+#[derive(Debug, Clone, Serialize)]
+pub struct ApproveSessionKeyResponse {
+    /// Session key Ethereum address.
+    pub session_key_address: String,
+    /// Transaction hashes for the approve calls.
+    pub tx_hashes: Vec<String>,
+    pub message: String,
+}
+
+/// Request to withdraw USDC from session key back to Safe.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WithdrawSessionKeyRequest {
+    /// Session key ID.
+    pub session_key_id: Uuid,
+    /// Destination address (Safe wallet).
+    pub destination: String,
+    /// Amount to withdraw in USDC (6 decimals). If omitted, withdraws entire balance.
+    pub amount: Option<String>,
+}
+
+/// Response after withdrawing USDC from session key.
+#[derive(Debug, Clone, Serialize)]
+pub struct WithdrawSessionKeyResponse {
+    pub tx_hash: String,
+    pub amount: String,
     pub message: String,
 }

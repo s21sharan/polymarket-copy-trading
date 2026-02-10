@@ -28,8 +28,17 @@ const TOKEN_DECIMALS: u32 = 6;
 /// Default fee rate in basis points.
 const DEFAULT_FEE_RATE_BPS: u64 = 0;
 
-/// EOA signature type.
-const SIGNATURE_TYPE_EOA: u8 = 0;
+/// EOA signature type (standard Ethereum wallet).
+pub const SIGNATURE_TYPE_EOA: u8 = 0;
+
+/// Polymarket proxy wallet signature type (Magic Link legacy).
+pub const SIGNATURE_TYPE_POLY_PROXY: u8 = 1;
+
+/// Gnosis Safe proxy wallet signature type.
+/// Used for Magic Safe users where the maker is a Safe and the signer is an
+/// authorized EOA (session key or Magic EOA).
+/// Reference: https://github.com/Polymarket/magic-safe-builder-example/blob/main/hooks/useClobClient.ts
+pub const SIGNATURE_TYPE_GNOSIS_SAFE: u8 = 2;
 
 /// Build EIP-712 typed data for a Polymarket order.
 ///
@@ -41,10 +50,14 @@ const SIGNATURE_TYPE_EOA: u8 = 0;
 /// * `intent` - The order intent with all order parameters
 /// * `follower_wallet` - The maker address (Safe address for Magic users)
 /// * `signer_address` - The address that will sign this order (session key address for Magic users, or same as follower_wallet for EOA)
+/// * `signature_type` - The signature type: 0 (EOA), 1 (POLY_PROXY), or 2 (GNOSIS_SAFE).
+///   Use `SIGNATURE_TYPE_GNOSIS_SAFE` (2) for Magic Safe users where maker != signer.
+///   Use `SIGNATURE_TYPE_EOA` (0) for direct EOA wallets.
 pub fn build_typed_data_for_order(
     intent: &OrderIntentV1,
     follower_wallet: &str,
     signer_address: &str,
+    signature_type: u8,
 ) -> Result<TypedData> {
     // Convert side to uint8 (0 = BUY, 1 = SELL)
     let side: u8 = match intent.side {
@@ -64,8 +77,8 @@ pub fn build_typed_data_for_order(
     // Generate random salt for order uniqueness
     let salt = generate_salt();
 
-    // Convert expiration from milliseconds to seconds
-    let expiration = intent.expires_at_ms / 1000;
+    // GTC orders require expiration = 0
+    let expiration = 0;
 
     // Build the EIP-712 typed data
     let typed_data = TypedData {
@@ -109,7 +122,7 @@ pub fn build_typed_data_for_order(
             "nonce": "0",
             "feeRateBps": DEFAULT_FEE_RATE_BPS.to_string(),
             "side": side,
-            "signatureType": SIGNATURE_TYPE_EOA
+            "signatureType": signature_type
         }),
     };
 
@@ -146,17 +159,24 @@ fn calculate_amounts(size: Decimal, price: Decimal, side: &Side) -> (u128, u128)
 }
 
 /// Generate a random salt for order uniqueness.
-fn generate_salt() -> u128 {
+///
+/// CRITICAL: The salt must fit within JavaScript's Number.MAX_SAFE_INTEGER (2^53 - 1 = 9007199254740991).
+/// The Polymarket CLOB server parses the salt as a JSON number in Node.js. Values above
+/// MAX_SAFE_INTEGER lose precision due to IEEE 754 floating-point, causing the server to
+/// compute a different EIP-712 hash than what we signed → "invalid signature" error.
+///
+/// We use timestamp_seconds * 1_000_000 + random, which gives ~1.7e15 — well within 9.0e15.
+fn generate_salt() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    let timestamp = SystemTime::now()
+    let timestamp_secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
-        .as_nanos();
+        .as_secs() as i64;
 
-    // Combine timestamp with random component
-    let random: u64 = rand::random();
-    ((timestamp as u128) << 64) | (random as u128)
+    // timestamp_secs (~1.7e9) * 1e6 (~1.7e15) is safely below MAX_SAFE_INTEGER (9.0e15).
+    let random: u32 = rand::random();
+    timestamp_secs * 1_000_000 + (random as i64 % 1_000_000)
 }
 
 #[cfg(test)]
@@ -166,7 +186,7 @@ mod tests {
     use uuid::Uuid;
 
     #[test]
-    fn test_build_typed_data_for_order() {
+    fn test_build_typed_data_for_order_gnosis_safe() {
         let intent = OrderIntentV1 {
             schema: "OrderIntentV1".to_string(),
             client_order_id: Uuid::new_v4(),
@@ -184,7 +204,9 @@ mod tests {
 
         let wallet = "0x1234567890123456789012345678901234567890";
         let signer = "0xabcdef1234567890abcdef1234567890abcdef12";
-        let typed_data = build_typed_data_for_order(&intent, wallet, signer).unwrap();
+        let typed_data = build_typed_data_for_order(
+            &intent, wallet, signer, SIGNATURE_TYPE_GNOSIS_SAFE,
+        ).unwrap();
 
         // Verify domain
         assert_eq!(
@@ -222,6 +244,40 @@ mod tests {
             typed_data.message.get("side").unwrap().as_u64().unwrap(),
             0 // BUY
         );
+        // Verify signatureType is GNOSIS_SAFE (2) for Magic Safe users
+        assert_eq!(
+            typed_data.message.get("signatureType").unwrap().as_u64().unwrap(),
+            2 // GNOSIS_SAFE
+        );
+    }
+
+    #[test]
+    fn test_build_typed_data_eoa_signature_type() {
+        let intent = OrderIntentV1 {
+            schema: "OrderIntentV1".to_string(),
+            client_order_id: Uuid::new_v4(),
+            plan_id: Uuid::new_v4(),
+            relationship_id: Uuid::new_v4(),
+            market_id: "mkt_123".to_string(),
+            token_id: "12345".to_string(),
+            side: clob::Side::Buy,
+            size: dec!(10),
+            order_type: clob::OrderType::Fak,
+            limit_price: dec!(0.50),
+            max_slippage_bps: 75,
+            expires_at_ms: 1730000002500,
+        };
+
+        let wallet = "0x1234567890123456789012345678901234567890";
+        let typed_data = build_typed_data_for_order(
+            &intent, wallet, wallet, SIGNATURE_TYPE_EOA,
+        ).unwrap();
+
+        // Verify signatureType is EOA (0) for direct wallet users
+        assert_eq!(
+            typed_data.message.get("signatureType").unwrap().as_u64().unwrap(),
+            0 // EOA
+        );
     }
 
     #[test]
@@ -243,7 +299,9 @@ mod tests {
 
         let wallet = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcd";
         // For this test, use same address for signer (simulating EOA user)
-        let typed_data = build_typed_data_for_order(&intent, wallet, wallet).unwrap();
+        let typed_data = build_typed_data_for_order(
+            &intent, wallet, wallet, SIGNATURE_TYPE_EOA,
+        ).unwrap();
 
         assert_eq!(
             typed_data.message.get("side").unwrap().as_u64().unwrap(),
@@ -284,8 +342,22 @@ mod tests {
     #[test]
     fn test_salt_uniqueness() {
         let salt1 = generate_salt();
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(std::time::Duration::from_millis(2));
         let salt2 = generate_salt();
         assert_ne!(salt1, salt2);
+    }
+
+    #[test]
+    fn test_salt_fits_in_js_safe_integer() {
+        // Salt must fit in JavaScript's MAX_SAFE_INTEGER (2^53 - 1) so the CLOB server
+        // can parse it without floating-point precision loss.
+        const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+        let salt = generate_salt();
+        assert!(salt > 0, "Salt should be positive");
+        assert!(salt <= MAX_SAFE_INTEGER, "Salt {} exceeds JS MAX_SAFE_INTEGER {}", salt, MAX_SAFE_INTEGER);
+        // Verify it can be parsed back from its string representation
+        let salt_str = salt.to_string();
+        let parsed: i64 = salt_str.parse().expect("Salt string should parse back to i64");
+        assert_eq!(parsed, salt);
     }
 }

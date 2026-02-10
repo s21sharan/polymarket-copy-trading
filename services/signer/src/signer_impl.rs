@@ -176,10 +176,35 @@ impl SignerService {
         let signing_key = SigningKey::from_bytes(private_key_bytes.into())
             .map_err(|e| SigningError::SigningFailed(format!("Invalid private key: {}", e)))?;
 
+        // Debug: derive the Ethereum address from this private key to verify it matches signer
+        {
+            use k256::ecdsa::VerifyingKey;
+            let verifying_key = VerifyingKey::from(&signing_key);
+            let public_key_bytes = verifying_key.to_encoded_point(false);
+            let public_key_uncompressed = &public_key_bytes.as_bytes()[1..]; // skip 0x04 prefix
+            let addr_hash = Keccak256::digest(public_key_uncompressed);
+            let derived_address = format!("0x{}", hex::encode(&addr_hash[12..]));
+            let expected_signer = typed_data.message.get("signer")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            tracing::info!(
+                derived_address = %derived_address,
+                expected_signer = %expected_signer,
+                keys_match = %derived_address.eq_ignore_ascii_case(expected_signer),
+                "Private key → address verification"
+            );
+        }
+
         // Build EIP-712 hash
         // Format: keccak256("\x19\x01" || domain_separator || hash_struct(message))
         let domain_separator = self.build_domain_separator(typed_data)?;
         let message_hash = self.hash_struct(typed_data)?;
+
+        tracing::info!(
+            domain_separator = %hex::encode(domain_separator),
+            struct_hash = %hex::encode(message_hash),
+            "EIP-712 intermediate hashes"
+        );
 
         // Combine: "\x19\x01" || domain_separator || message_hash
         let mut to_sign = Vec::new();
@@ -189,16 +214,22 @@ impl SignerService {
 
         let hash = Keccak256::digest(&to_sign);
 
-        // Sign the hash
-        let signature: k256::ecdsa::Signature = signing_key.sign(&hash);
+        tracing::info!(
+            final_hash = %hex::encode(&hash),
+            "EIP-712 final hash"
+        );
+
+        // Sign the hash with recoverable signature (proper v value)
+        use k256::ecdsa::signature::hazmat::PrehashSigner;
+        let (signature, recid) = signing_key
+            .sign_prehash_recoverable(&hash)
+            .map_err(|e| SigningError::SigningFailed(format!("Signing failed: {}", e)))?;
+
         let (r, s) = signature.split_bytes();
-        
-        // For MVP, use v = 27 (standard Ethereum recovery ID)
-        // In production, calculate v properly based on public key recovery
-        let v = 27u8;
+        let v = recid.to_byte() + 27; // Ethereum uses 27/28
 
         // Format as hex: 0x + r (32 bytes) + s (32 bytes) + v (1 byte)
-        Ok(format!("0x{:064x}{:064x}{:02x}", r, s, v))
+        Ok(format!("0x{}{}{:02x}", hex::encode(r), hex::encode(s), v))
     }
 
     /// Build EIP-712 domain separator.
@@ -272,8 +303,19 @@ impl SignerService {
         // Build type hash
         let type_hash = self.build_type_hash(&primary_type, typed_data)?;
 
+        tracing::info!(
+            type_hash = %hex::encode(type_hash),
+            primary_type = %primary_type,
+            "EIP-712 type hash"
+        );
+
         // Encode data
         let encoded_data = self.encode_data(&primary_type, &typed_data.message, typed_data)?;
+
+        tracing::info!(
+            encoded_data_len = encoded_data.len(),
+            "EIP-712 encoded data (without type hash)"
+        );
 
         // Combine type hash + encoded data
         let mut combined = Vec::new();

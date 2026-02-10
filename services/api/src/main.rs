@@ -103,7 +103,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/session-keys", post(handlers::create_session_key))
         .route("/session-keys/:id/repair-policy", post(handlers::repair_session_key_policy))
         .route("/magic-sessions", post(handlers::create_magic_session))
+        .route("/session-keys/approve", post(handlers::approve_session_key_exchanges))
+        .route("/session-keys/withdraw", post(handlers::withdraw_session_key_funds))
         .route("/test/order", post(handlers::place_test_order))
+        .route("/debug/relationships", get(handlers::debug_list_all_relationships))
+        .route("/debug/fix-relationship-session", post(handlers::debug_fix_relationship_magic_session))
         .layer(
             ServiceBuilder::new()
                 .layer(TraceLayer::new_for_http())

@@ -31,3 +31,4 @@ alloy = { workspace = true }
 chain = { path = "../../crates/chain" }
 contracts = { path = "../../crates/contracts" }
 redis = { workspace = true }
+reqwest = { version = "0.11", features = ["json"] }

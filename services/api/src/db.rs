@@ -456,6 +456,111 @@ pub async fn list_relationships_by_follower_wallet(
     Ok(items)
 }
 
+/// Debug: Fix a relationship by linking it to a specific magic_session.
+pub async fn debug_fix_relationship_magic_session(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    magic_session_id: Uuid,
+) -> Result<()> {
+    let result = sqlx::query(
+        r#"
+        UPDATE copy_relationships
+        SET magic_session_id = $1,
+            auth_strategy = 'magic_safe'
+        WHERE id = $2
+        "#,
+    )
+    .bind(magic_session_id)
+    .bind(relationship_id)
+    .execute(pool)
+    .await?;
+
+    if result.rows_affected() == 0 {
+        return Err(ApiError::NotFound(format!(
+            "Relationship {} not found",
+            relationship_id
+        )));
+    }
+
+    Ok(())
+}
+
+/// Debug: List all relationships with magic_session info (for development).
+pub async fn list_all_relationships_debug(pool: &PgPool) -> Result<Vec<serde_json::Value>> {
+    // First get all relationships with their magic_sessions
+    let rel_rows = sqlx::query(
+        r#"
+        SELECT
+            cr.id as relationship_id,
+            cr.status::text as status,
+            cr.magic_session_id,
+            ms.magic_eoa_address,
+            ms.safe_proxy_address,
+            LEFT(ms.clob_api_key, 8) as api_key_prefix,
+            cr.created_at
+        FROM copy_relationships cr
+        LEFT JOIN magic_sessions ms ON ms.id = cr.magic_session_id
+        ORDER BY cr.created_at DESC
+        LIMIT 20
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let relationships: Vec<serde_json::Value> = rel_rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "type": "relationship",
+                "relationship_id": row.get::<Uuid, _>("relationship_id").to_string(),
+                "status": row.get::<String, _>("status"),
+                "magic_session_id": row.get::<Option<Uuid>, _>("magic_session_id").map(|u| u.to_string()),
+                "magic_eoa_address": row.get::<Option<String>, _>("magic_eoa_address"),
+                "safe_proxy_address": row.get::<Option<String>, _>("safe_proxy_address"),
+                "api_key_prefix": row.get::<Option<String>, _>("api_key_prefix"),
+                "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+            })
+        })
+        .collect();
+
+    // Also get all magic_sessions (even unlinked ones)
+    let session_rows = sqlx::query(
+        r#"
+        SELECT
+            ms.id,
+            ms.magic_eoa_address,
+            ms.safe_proxy_address,
+            LEFT(ms.clob_api_key, 8) as api_key_prefix,
+            ms.created_at
+        FROM magic_sessions ms
+        WHERE ms.revoked_at IS NULL
+        ORDER BY ms.created_at DESC
+        LIMIT 10
+        "#,
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let sessions: Vec<serde_json::Value> = session_rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "type": "magic_session",
+                "session_id": row.get::<Uuid, _>("id").to_string(),
+                "magic_eoa_address": row.get::<String, _>("magic_eoa_address"),
+                "safe_proxy_address": row.get::<String, _>("safe_proxy_address"),
+                "api_key_prefix": row.get::<Option<String>, _>("api_key_prefix"),
+                "created_at": row.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+            })
+        })
+        .collect();
+
+    // Combine both
+    let mut result = relationships;
+    result.extend(sessions);
+    Ok(result)
+}
+
 /// Update relationship editable fields (allocation and risk limits).
 pub async fn update_relationship(
     pool: &PgPool,
@@ -657,6 +762,58 @@ pub async fn create_session_key(
     .await?;
 
     Ok(row.get("id"))
+}
+
+/// Store CLOB API credentials on a session key.
+pub async fn update_session_key_clob_credentials(
+    pool: &PgPool,
+    session_key_id: Uuid,
+    clob_api_key: &str,
+    clob_api_secret: &str,
+    clob_api_passphrase: &str,
+) -> Result<()> {
+    sqlx::query(
+        r#"
+        UPDATE session_keys
+        SET clob_api_key = $1,
+            clob_api_secret = $2,
+            clob_api_passphrase = $3
+        WHERE id = $4
+        "#,
+    )
+    .bind(clob_api_key)
+    .bind(clob_api_secret)
+    .bind(clob_api_passphrase)
+    .bind(session_key_id)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
+/// Get a session key's encrypted private key and public key (Ethereum address).
+pub async fn get_session_key_private_key_and_address(
+    pool: &PgPool,
+    session_key_id: Uuid,
+) -> Result<(Option<String>, String)> {
+    let row = sqlx::query(
+        r#"
+        SELECT private_key_encrypted, public_key
+        FROM session_keys
+        WHERE id = $1
+        "#,
+    )
+    .bind(session_key_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let row = row.ok_or_else(|| crate::error::ApiError::NotFound(
+        format!("Session key {} not found", session_key_id),
+    ))?;
+
+    let encrypted: Option<String> = row.get("private_key_encrypted");
+    let public_key: String = row.get("public_key");
+    Ok((encrypted, public_key))
 }
 
 /// Get relationship ID linked to a session key (if any).

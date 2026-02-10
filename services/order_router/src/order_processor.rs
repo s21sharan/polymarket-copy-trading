@@ -86,25 +86,31 @@ pub async fn process_order_intent<C: ClobClient>(
         }
     }
 
-    // 2. Get CLOB credentials: Magic session if present, else we use global client (session-key relationships)
-    let magic_creds = get_magic_session_credentials_optional(&db, intent.relationship_id).await?;
-    
-    tracing::info!(
-        relationship_id = %intent.relationship_id,
-        has_magic_creds = magic_creds.is_some(),
-        "Checked for magic_session credentials"
-    );
-
-    // 3. Get follower wallet address (Safe for Magic, else wallet address)
+    // 2. Get follower wallet address (Safe for Magic, else wallet address)
     let follower_wallet = get_follower_wallet_address(&db, intent.relationship_id).await?;
 
-    // 4. Get session key info (ID and public key / address) for this relationship
+    // 3. Get session key info (ID, public key, and CLOB credentials) for this relationship
     let session_key_info = get_relationship_session_key(&db, intent.relationship_id).await?;
     let session_key_id = session_key_info.id;
     let signer_address = &session_key_info.public_key;
 
-    // 5. Build typed data - signer is the session key address (the actual signing key)
-    let typed_data = build_typed_data_for_order(intent, &follower_wallet, signer_address)?;
+    tracing::info!(
+        relationship_id = %intent.relationship_id,
+        session_key_id = %session_key_id,
+        signer_address = %signer_address,
+        has_session_key_clob_creds = session_key_info.has_clob_credentials(),
+        "Session key info loaded"
+    );
+
+    // 4. Build typed data
+    // The session key is BOTH the maker and signer (signatureType=0, EOA).
+    // Polymarket's CLOB requires: maker == signer for type 0, and
+    // order.signer == API_key.associated_address. Since the session key
+    // derives its own CLOB API credentials, using it as both maker and signer
+    // satisfies both constraints. Funds (USDC) must be on the session key address.
+    use crate::typed_data_builder::SIGNATURE_TYPE_EOA;
+    let signature_type = SIGNATURE_TYPE_EOA;
+    let typed_data = build_typed_data_for_order(intent, signer_address, signer_address, signature_type)?;
 
     // 6. Sign the order using session key
     use signing::Signer;
@@ -145,26 +151,45 @@ pub async fn process_order_intent<C: ClobClient>(
         signed_at_ms: Utc::now().timestamp_millis(),
     };
 
-    // 9. Submit to CLOB: use Magic creds if present, else global client (session-key relationships)
+    // 9. Submit to CLOB
+    // Priority: session key's own CLOB creds > magic session creds > global client
     use clob::{HttpClobClient, HttpClientConfig};
+    let magic_creds = get_magic_session_credentials_optional(&db, intent.relationship_id).await?;
 
-    let clob_response = if let Some(creds) = &magic_creds {
+    let clob_response = if session_key_info.has_clob_credentials() {
+        // Preferred: use session key's own CLOB API credentials
+        let sk_api_key = session_key_info.clob_api_key.as_ref().unwrap();
+        let sk_api_secret = session_key_info.clob_api_secret.as_ref().unwrap();
+        let sk_api_passphrase = session_key_info.clob_api_passphrase.as_ref().unwrap();
+
         tracing::info!(
             relationship_id = %intent.relationship_id,
             client_order_id = %client_order_id,
-            api_key_prefix = %creds.api_key.chars().take(8).collect::<String>(),
-            safe_address = %creds.safe_proxy_address,
-            magic_eoa = %creds.magic_eoa_address,
-            "Using magic_session credentials for CLOB submission"
+            api_key_prefix = %sk_api_key.chars().take(8).collect::<String>(),
+            signer_address = %signer_address,
+            maker = %signer_address,
+            safe_address = %follower_wallet,
+            "Using session key CLOB credentials for submission"
         );
-        
-        // Debug: Show exactly what we're configuring
-        tracing::debug!(
-            poly_address_header = %creds.magic_eoa_address,
-            funder = %creds.safe_proxy_address,
-            "Configuring HTTP client with POLY_ADDRESS header"
+
+        let config = HttpClientConfig::default()
+            .credentials(
+                sk_api_key.clone(),
+                sk_api_secret.clone(),
+                sk_api_passphrase.clone(),
+            )
+            .funder(signer_address.clone())
+            .signer(signer_address.clone());
+        let client = HttpClobClient::with_config(config)
+            .map_err(|e| OrderRouterError::Clob(clob::ClobError::Http(e.to_string())))?;
+        submit_order(&client, &signed_order, sk_api_key).await?
+    } else if let Some(creds) = &magic_creds {
+        // Fallback: use magic session credentials (legacy, signer=Magic EOA won't match session key)
+        tracing::warn!(
+            relationship_id = %intent.relationship_id,
+            client_order_id = %client_order_id,
+            "No session key CLOB creds, falling back to magic_session credentials"
         );
-        
         let config = HttpClientConfig::default()
             .credentials(
                 creds.api_key.clone(),
@@ -175,15 +200,16 @@ pub async fn process_order_intent<C: ClobClient>(
             .signer(creds.magic_eoa_address.clone());
         let client = HttpClobClient::with_config(config)
             .map_err(|e| OrderRouterError::Clob(clob::ClobError::Http(e.to_string())))?;
-        // For Magic Safe users, the owner must be the Magic EOA (API key owner), not the Safe
-        submit_order(&client, &signed_order, Some(&creds.magic_eoa_address)).await?
+        submit_order(&client, &signed_order, &creds.api_key).await?
     } else {
         tracing::warn!(
             relationship_id = %intent.relationship_id,
             client_order_id = %client_order_id,
-            "No magic_session credentials found, using global CLOB client"
+            "No session key or magic creds, using global CLOB client"
         );
-        submit_order(global_clob_client, &signed_order, None).await?
+        let global_api_key = std::env::var("POLYMARKET_BUILDER_API_KEY")
+            .unwrap_or_default();
+        submit_order(global_clob_client, &signed_order, &global_api_key).await?
     };
 
     // 10. Handle response and update order status

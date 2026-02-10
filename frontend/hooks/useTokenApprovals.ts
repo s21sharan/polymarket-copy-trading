@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { RelayClient } from "@polymarket/builder-relayer-client";
+import { RelayClient, OperationType } from "@polymarket/builder-relayer-client";
 import { encodeFunctionData, maxUint256, createPublicClient, http } from "viem";
 import { polygon } from "viem/chains";
 import { useWallet } from "../providers/WalletContext";
@@ -147,9 +147,10 @@ export default function useTokenApprovals(relayClient?: RelayClient) {
       console.log("  CTF approvals:", status.ctfApprovals);
 
       // Build approval transactions
-      // RelayClient expects: { to: string, data: string, value: string }
-      // Based on the official Polymarket example
-      const transactions: Array<{ to: string; data: string; value: string }> = [];
+      // RelayClient expects SafeTransaction: { to, data, value, operation }
+      // The `operation` field is required by createSafeMultisendTransaction in the
+      // builder-relayer-client. OperationType.Call = 0 for standard calls.
+      const transactions: Array<{ to: string; data: string; value: string; operation: number }> = [];
 
       // USDC.e approvals (ERC-20)
       const usdcSpenders = [CTF_CONTRACT, CTF_EXCHANGE, NEG_RISK_CTF_EXCHANGE, NEG_RISK_ADAPTER];
@@ -157,6 +158,7 @@ export default function useTokenApprovals(relayClient?: RelayClient) {
         if (!status.usdcApprovals[spender]) {
           transactions.push({
             to: USDC_E_ADDRESS,
+            operation: OperationType.Call,
             data: encodeFunctionData({
               abi: ERC20_ABI,
               functionName: "approve",
@@ -173,6 +175,7 @@ export default function useTokenApprovals(relayClient?: RelayClient) {
         if (!status.ctfApprovals[operator]) {
           transactions.push({
             to: CTF_CONTRACT,
+            operation: OperationType.Call,
             data: encodeFunctionData({
               abi: ERC1155_ABI,
               functionName: "setApprovalForAll",
@@ -192,7 +195,7 @@ export default function useTokenApprovals(relayClient?: RelayClient) {
       console.log("Transactions:", JSON.stringify(transactions, null, 2));
       
       // Execute via relayer - this will ask Magic for signature
-      const response = await relayClient.execute(transactions as any, "Set token approvals for trading");
+      const response = await relayClient.execute(transactions, "Set token approvals for trading");
       
       console.log("Waiting for approval transaction confirmation...");
       const result = await response.wait();

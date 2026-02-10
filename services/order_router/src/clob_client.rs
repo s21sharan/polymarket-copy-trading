@@ -5,14 +5,15 @@ use crate::types::SignedOrderV1;
 use clob::{ClobClient, PostOrderParams, PostOrderResponse};
 
 /// Submit a signed order to the CLOB REST API.
-/// 
-/// `owner_override` - If provided, use this address as the order owner instead of
-/// the follower_proxy_wallet. This is needed for Magic Safe users where the API
-/// credentials are owned by the EOA (Magic address) but the maker is the Safe.
+///
+/// `api_key` - The CLOB API key string (UUID) to use as the `owner` field in the
+/// POST /order request body. Per the official Polymarket clob-client, the `owner`
+/// field must be the API key, NOT an Ethereum address.
+/// Reference: https://github.com/Polymarket/clob-client/blob/main/src/utilities.ts
 pub async fn submit_order<C: ClobClient>(
     client: &C,
     signed_order: &SignedOrderV1,
-    owner_override: Option<&str>,
+    api_key: &str,
 ) -> Result<PostOrderResponse> {
     // Extract the message fields from typed_data
     // Polymarket expects the order fields flattened, not nested in typedData
@@ -21,11 +22,16 @@ pub async fn submit_order<C: ClobClient>(
         .get("message")
         .ok_or_else(|| OrderRouterError::InvalidOrder("Missing message in typed_data".to_string()))?;
 
-    // Extract required fields from the message
-    let salt = message.get("salt")
+    // Extract required fields from the message.
+    // Salt is stored as a string in typed data but must be a JSON integer in the CLOB payload.
+    // The official Polymarket clob-client uses parseInt(order.salt, 10).
+    let salt: i64 = message.get("salt")
         .and_then(|v| v.as_str())
         .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0);
+        .unwrap_or_else(|| {
+            tracing::warn!("Failed to parse salt from typed data, using 0");
+            0
+        });
     
     let maker = message.get("maker")
         .and_then(|v| v.as_str())
@@ -91,18 +97,16 @@ pub async fn submit_order<C: ClobClient>(
         "signature": signed_order.signature,
     });
 
-    // The owner must be the API key owner. For Magic Safe users, this is the EOA (magic_eoa_address),
-    // not the Safe (follower_proxy_wallet). The maker in the order is still the Safe.
-    // Convert to lowercase for consistency - Polymarket accepts lowercase addresses
-    let owner = owner_override
-        .map(|s| s.to_lowercase())
-        .unwrap_or_else(|| signed_order.follower_proxy_wallet.to_lowercase());
+    // Per the official Polymarket clob-client (orderToJson in utilities.ts),
+    // the `owner` field in POST /order is the API key UUID string, NOT an Ethereum address.
+    // Reference: https://github.com/Polymarket/clob-client/blob/main/src/utilities.ts
+    let owner = api_key.to_string();
 
     tracing::info!(
         owner = %owner,
         maker = %maker,
         signer = %signer,
-        owner_override = ?owner_override,
+        api_key_prefix = %api_key.chars().take(8).collect::<String>(),
         "Submitting order to CLOB"
     );
 
@@ -225,14 +229,21 @@ mod tests {
             typed_data: serde_json::json!({
                 "domain": {},
                 "types": {},
-                "message": {}
+                "message": {
+                    "salt": "1707500123456789",
+                    "maker": "0x1234567890123456789012345678901234567890",
+                    "signer": "0x1234567890123456789012345678901234567890",
+                    "signatureType": 2
+                }
             }),
             signature: "0xabcdef".to_string(),
             signing_key_id: Uuid::new_v4(),
             signed_at_ms: 1730000002000,
         };
 
-        let result = submit_order(&client, &signed_order, None).await;
+        // Per Polymarket clob-client, owner is the API key UUID, not an address
+        let api_key = "c61567ce-1234-5678-9abc-def012345678";
+        let result = submit_order(&client, &signed_order, api_key).await;
         assert!(result.is_ok());
         let response = result.unwrap();
         assert!(response.success);
@@ -249,14 +260,20 @@ mod tests {
             typed_data: serde_json::json!({
                 "domain": {},
                 "types": {},
-                "message": {}
+                "message": {
+                    "salt": "1707500123456789",
+                    "maker": "0x1234567890123456789012345678901234567890",
+                    "signer": "0x1234567890123456789012345678901234567890",
+                    "signatureType": 0
+                }
             }),
             signature: "0xabcdef".to_string(),
             signing_key_id: Uuid::new_v4(),
             signed_at_ms: 1730000002000,
         };
 
-        let result = submit_order(&client, &signed_order, None).await;
+        let api_key = "c61567ce-1234-5678-9abc-def012345678";
+        let result = submit_order(&client, &signed_order, api_key).await;
         assert!(result.is_ok());
         let response = result.unwrap();
         assert!(!response.success);

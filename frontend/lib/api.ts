@@ -13,6 +13,9 @@ export interface CreateSessionKeyResponse {
   public_key: string;
   key_handle: string;
   policy: SessionKeyPolicy;
+  /** SHA-256 hash of the canonical policy JSON, computed by the backend.
+   *  Use this directly when writing the session key policy on-chain. */
+  policy_hash: string;
   valid_until: string;
 }
 

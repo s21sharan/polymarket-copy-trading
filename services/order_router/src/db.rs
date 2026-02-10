@@ -241,20 +241,34 @@ pub async fn get_magic_session_credentials_optional(
     Ok(Some(credentials))
 }
 
-/// Session key info needed for signing.
+/// Session key info needed for signing and CLOB submission.
 pub struct SessionKeyInfo {
     pub id: Uuid,
     pub public_key: String, // Ethereum address of the session key
+    /// CLOB API credentials derived from this session key (if available).
+    pub clob_api_key: Option<String>,
+    pub clob_api_secret: Option<String>,
+    pub clob_api_passphrase: Option<String>,
 }
 
-/// Get session key info (ID and public key) for a relationship (for Magic Safe users).
+impl SessionKeyInfo {
+    /// Whether this session key has its own CLOB API credentials.
+    pub fn has_clob_credentials(&self) -> bool {
+        self.clob_api_key.is_some()
+            && self.clob_api_secret.is_some()
+            && self.clob_api_passphrase.is_some()
+    }
+}
+
+/// Get session key info (ID, public key, and CLOB creds) for a relationship.
 pub async fn get_relationship_session_key(
     pool: &PgPool,
     relationship_id: Uuid,
 ) -> Result<SessionKeyInfo> {
     let row = sqlx::query(
         r#"
-        SELECT cr.session_key_id, sk.public_key
+        SELECT cr.session_key_id, sk.public_key,
+               sk.clob_api_key, sk.clob_api_secret, sk.clob_api_passphrase
         FROM copy_relationships cr
         JOIN session_keys sk ON sk.id = cr.session_key_id
         WHERE cr.id = $1
@@ -270,10 +284,16 @@ pub async fn get_relationship_session_key(
 
     let session_key_id: Uuid = row.get("session_key_id");
     let public_key: String = row.get("public_key");
+    let clob_api_key: Option<String> = row.get("clob_api_key");
+    let clob_api_secret: Option<String> = row.get("clob_api_secret");
+    let clob_api_passphrase: Option<String> = row.get("clob_api_passphrase");
     
     Ok(SessionKeyInfo {
         id: session_key_id,
         public_key,
+        clob_api_key,
+        clob_api_secret,
+        clob_api_passphrase,
     })
 }
 
