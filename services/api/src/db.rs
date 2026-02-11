@@ -414,10 +414,12 @@ pub async fn list_relationships_by_follower_wallet(
             cr.max_daily_loss_usdc::text as max_daily_loss_usdc,
             cr.max_slippage_bps,
             cr.session_key_id,
+            sk.public_key as session_key_address,
             cr.created_at,
             cr.updated_at
         FROM copy_relationships cr
         JOIN leaders l ON l.id = cr.leader_id
+        LEFT JOIN session_keys sk ON sk.id = cr.session_key_id
         WHERE cr.follower_wallet_id = $1
         ORDER BY cr.updated_at DESC
         "#,
@@ -447,6 +449,7 @@ pub async fn list_relationships_by_follower_wallet(
                     .map_err(|e| ApiError::Internal(format!("Invalid max_daily_loss_usdc: {}", e)))?,
                 max_slippage_bps: row.get("max_slippage_bps"),
                 session_key_id: row.get("session_key_id"),
+                session_key_address: row.get("session_key_address"),
                 created_at: row.get("created_at"),
                 updated_at: row.get("updated_at"),
             })

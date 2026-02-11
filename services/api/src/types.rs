@@ -79,6 +79,8 @@ pub struct RelationshipListItem {
     pub max_daily_loss_usdc: Decimal,
     pub max_slippage_bps: i32,
     pub session_key_id: Option<Uuid>,
+    /// Session key Ethereum address (when session_key_id is set). Used for "Fund session key" UI.
+    pub session_key_address: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

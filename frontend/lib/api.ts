@@ -199,6 +199,8 @@ export interface RelationshipListItem {
   max_daily_loss_usdc: string;
   max_slippage_bps: number;
   session_key_id: string | null;
+  /** Session key Ethereum address when session_key_id is set (for Fund UI). */
+  session_key_address: string | null;
   created_at: string;
   updated_at: string;
 }
