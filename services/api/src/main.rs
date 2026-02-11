@@ -91,6 +91,7 @@ async fn main() -> anyhow::Result<()> {
     // so path matching is unambiguous. Register PATCH and DELETE on /copy/:id (Axum merges them).
     let app = Router::new()
         .route("/health", get(handlers::health_check))
+        .route("/wallets/exists", get(handlers::check_wallet_exists))
         .route("/leaders", get(handlers::get_leaders))
         .route("/leaders/by-address", post(handlers::get_or_create_leader_by_address))
         .route("/leaders/:id/deltas", get(handlers::get_leader_deltas))

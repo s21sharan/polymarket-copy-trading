@@ -80,7 +80,7 @@ export default function DashboardOverviewPage() {
             type="button"
             onClick={() => {
               hasRedirectedRef.current = true;
-              router.push("/onboard");
+              router.push("/start");
             }}
             className="h-12 px-6 rounded-full border border-[#404040] text-[#fafafa] font-medium text-sm hover:bg-[#262626] transition-colors"
           >

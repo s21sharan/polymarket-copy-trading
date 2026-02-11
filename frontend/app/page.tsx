@@ -16,7 +16,7 @@ export default function LandingPage() {
         </p>
         <button
           type="button"
-          onClick={() => router.push("/onboard")}
+          onClick={() => router.push("/start")}
           className="w-full sm:w-auto min-w-[200px] h-14 px-8 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-base hover:bg-[#1ea34e] transition-colors"
         >
           Get started

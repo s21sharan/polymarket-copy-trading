@@ -275,10 +275,35 @@ export async function getLeaderDeltas(leaderId: string): Promise<LeaderDelta[]> 
   return apiRequest<LeaderDelta[]>(`/leaders/${leaderId}/deltas`);
 }
 
+/** Check if a wallet exists (for determining if user is new or existing). */
+export async function checkWalletExists(walletAddress: string): Promise<{ exists: boolean }> {
+  const params = new URLSearchParams({ wallet_address: walletAddress });
+  return apiRequest<{ exists: boolean }>(`/wallets/exists?${params.toString()}`);
+}
+
 /** Repair a session key's policy snapshot from its linked relationship. Fixes "Policy hash mismatch" for existing keys. */
 export async function repairSessionKeyPolicy(sessionKeyId: string): Promise<{ session_key_id: string; message: string }> {
   return apiRequest<{ session_key_id: string; message: string }>(
     `/session-keys/${sessionKeyId}/repair-policy`,
     { method: 'POST' }
+  );
+}
+
+/** Withdraw USDC.e from a session key back to a destination (e.g. Safe). Omit amount to withdraw full balance. */
+export async function withdrawSessionKeyFunds(data: {
+  session_key_id: string;
+  destination: string;
+  amount?: string;
+}): Promise<{ tx_hash: string; amount: string; message: string }> {
+  return apiRequest<{ tx_hash: string; amount: string; message: string }>(
+    '/session-keys/withdraw',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        session_key_id: data.session_key_id,
+        destination: data.destination,
+        ...(data.amount != null && { amount: data.amount }),
+      }),
+    }
   );
 }

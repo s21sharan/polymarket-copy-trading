@@ -7,14 +7,28 @@ import { useWallet } from "../providers/WalletContext";
 import useUsdcBalance from "../hooks/useUsdcBalance";
 import { QRCodeSVG } from "qrcode.react";
 
-export default function OnboardingWizard() {
+interface OnboardingWizardProps {
+  skipEmailStep?: boolean;
+}
+
+export default function OnboardingWizard({ skipEmailStep = false }: OnboardingWizardProps) {
   const router = useRouter();
-  const { state, handleStep1, handleStep2, handleStep3Complete } = useOnboarding();
+  const { state, handleStep1, handleStep2, handleStep3Complete, setStep } = useOnboarding();
   const { eoaAddress, safeAddress, magicAvailable, isConnecting } = useWallet();
   const { balance, isLoading: balanceLoading, refresh } = useUsdcBalance(safeAddress);
   const [emailInput, setEmailInput] = useState("");
   const [copied, setCopied] = useState(false);
   const hasTriggeredStep2 = useRef(false);
+  const hasInitialized = useRef(false);
+
+  // Skip step 1 if skipEmailStep is true and we haven't initialized yet
+  useEffect(() => {
+    if (skipEmailStep && !hasInitialized.current && eoaAddress && safeAddress) {
+      hasInitialized.current = true;
+      // Skip directly to step 2 since wallet is already connected
+      setStep(2);
+    }
+  }, [skipEmailStep, eoaAddress, safeAddress, setStep]);
 
   // Auto-proceed to step 2 setup when wallet is connected
   useEffect(() => {
@@ -61,20 +75,34 @@ export default function OnboardingWizard() {
 
   return (
     <div className="wizard">
-      <div className="wizard-progress">
-        <div className={`wizard-step ${state.currentStep >= 1 ? "active" : ""}`}>
-          <span className="wizard-step-number">1</span>
-          <span className="wizard-step-label">Create Account</span>
+      {!skipEmailStep && (
+        <div className="wizard-progress">
+          <div className={`wizard-step ${state.currentStep >= 1 ? "active" : ""}`}>
+            <span className="wizard-step-number">1</span>
+            <span className="wizard-step-label">Create Account</span>
+          </div>
+          <div className={`wizard-step ${state.currentStep >= 2 ? "active" : ""}`}>
+            <span className="wizard-step-number">2</span>
+            <span className="wizard-step-label">Setup Account</span>
+          </div>
+          <div className={`wizard-step ${state.currentStep >= 3 ? "active" : ""}`}>
+            <span className="wizard-step-number">3</span>
+            <span className="wizard-step-label">Fund Account</span>
+          </div>
         </div>
-        <div className={`wizard-step ${state.currentStep >= 2 ? "active" : ""}`}>
-          <span className="wizard-step-number">2</span>
-          <span className="wizard-step-label">Setup Account</span>
+      )}
+      {skipEmailStep && (
+        <div className="wizard-progress">
+          <div className={`wizard-step ${state.currentStep >= 2 ? "active" : ""}`}>
+            <span className="wizard-step-number">1</span>
+            <span className="wizard-step-label">Setup Account</span>
+          </div>
+          <div className={`wizard-step ${state.currentStep >= 3 ? "active" : ""}`}>
+            <span className="wizard-step-number">2</span>
+            <span className="wizard-step-label">Fund Account</span>
+          </div>
         </div>
-        <div className={`wizard-step ${state.currentStep >= 3 ? "active" : ""}`}>
-          <span className="wizard-step-number">3</span>
-          <span className="wizard-step-label">Fund Account</span>
-        </div>
-      </div>
+      )}
 
       <div className="wizard-content">
         {state.currentStep === 1 && (
@@ -146,34 +174,9 @@ export default function OnboardingWizard() {
             ) : (
               <>
                 <p className="muted">Account setup complete!</p>
-                <div className="loading-spinner">Almost done...</div>
-                {/* Debug info - show wallet addresses */}
-                <div style={{ 
-                  marginTop: "24px", 
-                  padding: "16px", 
-                  background: "#f5f5f5", 
-                  borderRadius: "8px",
-                  fontSize: "12px",
-                  fontFamily: "monospace"
-                }}>
-                  <div style={{ marginBottom: "8px", fontWeight: "bold" }}>Wallet Information:</div>
-                  <div style={{ marginBottom: "4px" }}>
-                    <strong>Your Wallet:</strong> {eoaAddress}
-                  </div>
-                  <div style={{ marginBottom: "4px" }}>
-                    <strong>Safe Address:</strong> {safeAddress}
-                  </div>
-                  <div style={{ marginTop: "8px", fontSize: "11px", color: "#666" }}>
-                    <a 
-                      href={`https://polygonscan.com/address/${eoaAddress}`} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      style={{ color: "#0066cc", textDecoration: "underline" }}
-                    >
-                      View wallet on PolygonScan →
-                    </a>
-                  </div>
-                </div>
+                <p className="muted" style={{ fontSize: "14px", marginTop: "8px" }}>
+                  Your trading account is ready. Continue to fund your wallet.
+                </p>
               </>
             )}
             {state.error && <p className="error">{state.error}</p>}

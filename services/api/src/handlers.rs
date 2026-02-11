@@ -15,7 +15,7 @@ use crate::error::{ApiError, Result};
 use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
     ActivateRelationshipRequest, ApproveSessionKeyRequest, ApproveSessionKeyResponse,
-    CreateMagicSessionRequest, CreateMagicSessionResponse,
+    CheckWalletExistsQuery, CreateMagicSessionRequest, CreateMagicSessionResponse,
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
     CreateSessionKeyResponse, DeleteRelationshipQuery, GetOrCreateLeaderByAddressRequest,
     LeaderDeltaResponse, LeaderResponse, ListRelationshipsQuery, RelationshipDetail,
@@ -87,6 +87,15 @@ pub async fn get_leader_deltas(
     // Fetch the most recent 100 deltas
     let deltas = db::get_leader_deltas(&pool, leader_id, 100).await?;
     Ok(Json(deltas))
+}
+
+/// Check if a wallet exists (for determining if user is new or existing).
+pub async fn check_wallet_exists(
+    State(pool): State<PgPool>,
+    Query(params): Query<CheckWalletExistsQuery>,
+) -> Result<Json<serde_json::Value>> {
+    let exists = db::wallet_exists(&pool, &params.wallet_address).await?;
+    Ok(Json(json!({ "exists": exists })))
 }
 
 /// Create a copy relationship. Requires session_key_id and verifies session key on-chain before creating.

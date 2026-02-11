@@ -124,20 +124,65 @@ export default function useUserApiCredentials() {
 
     // Try to derive existing credentials first (for returning users)
     // Fall back to creating new credentials if derive fails
+    // Note: For new users, deriveApiKey will fail with 400 "Could not derive api key" - this is expected
+    // The CLOB library logs this error, but we suppress console.error temporarily to reduce noise
+    let originalConsoleError: typeof console.error | undefined;
+    let errorSuppressed = false;
+    
     try {
-      console.log("resolveCredentials: Trying to derive existing API key...");
+      // Temporarily suppress console.error for expected 400 errors from derive-api-key
+      originalConsoleError = console.error;
+      console.error = (...args: any[]) => {
+        // Check if this is the expected "Could not derive api key" error
+        const errorStr = JSON.stringify(args);
+        const isExpectedDeriveError = 
+          (errorStr.includes("Could not derive api key") || 
+           errorStr.includes("Could not derive")) &&
+          (errorStr.includes('"status":400') || errorStr.includes('status":400')) &&
+          errorStr.includes("derive-api-key");
+        
+        if (isExpectedDeriveError) {
+          errorSuppressed = true;
+          // Suppress this expected error - it's normal for new users
+          return;
+        }
+        // Let other errors through
+        originalConsoleError.apply(console, args);
+      };
+      
       const derivedCreds = await tempClient.deriveApiKey();
+      
+      // Restore console.error immediately after successful call
+      console.error = originalConsoleError;
+      originalConsoleError = undefined;
       
       // Validate - deriveApiKey may return empty object on failure instead of throwing
       if (isValidCreds(derivedCreds)) {
         creds = derivedCreds as UserApiCredentials;
         console.log("resolveCredentials: Successfully derived existing API key");
       } else {
-        console.log("resolveCredentials: deriveApiKey returned invalid credentials, creating new key...");
+        // Expected for new users - silently fall through to create new key
         throw new Error("Invalid derived credentials");
       }
     } catch (deriveError: any) {
-      console.log("resolveCredentials: deriveApiKey failed, creating new key...", deriveError?.message);
+      // Restore console.error if we suppressed it
+      if (originalConsoleError) {
+        console.error = originalConsoleError;
+      }
+      
+      // Check if this is an expected error for new users (400 "Could not derive api key")
+      const isExpectedError = 
+        deriveError?.response?.status === 400 &&
+        (deriveError?.response?.data?.error?.includes("Could not derive api key") ||
+         deriveError?.response?.data?.error?.includes("Could not derive"));
+      
+      if (isExpectedError) {
+        // Expected for new users - silently proceed to create new key
+        // The error was already suppressed above
+      } else {
+        // Unexpected error - log it but still try to create new key
+        console.log("resolveCredentials: deriveApiKey failed, creating new key...", deriveError?.message);
+      }
       
       try {
         // Create new credentials without a nonce (let Polymarket handle it)

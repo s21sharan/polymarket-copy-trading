@@ -2,20 +2,27 @@
 
 import { useState, useEffect, useCallback } from "react";
 import useSessionKeyAuthorization from "../hooks/useSessionKeyAuthorization";
+import useFundSessionKey from "../hooks/useFundSessionKey";
+import { useTrading } from "../providers/TradingContext";
 import { type CreateSessionKeyResponse } from "../lib/api";
 import { useWallet } from "../providers/WalletContext";
 
 interface SessionKeyManagerProps {
   initialSessionKey?: CreateSessionKeyResponse;
+  /** If set and &gt; 0, after authorizing we transfer this much USDC to the session key. */
+  allocationUsdc?: string;
   onSessionKeyCreated?: (sessionKey: CreateSessionKeyResponse) => void;
   onSessionKeyAuthorized?: () => void;
 }
 
 export default function SessionKeyManager({
   initialSessionKey,
+  allocationUsdc,
   onSessionKeyAuthorized,
 }: SessionKeyManagerProps) {
   const { safeAddress, eoaAddress } = useWallet();
+  const { relayClient } = useTrading();
+  const { fundSessionKey, isFunding } = useFundSessionKey(relayClient);
   const {
     authorizeSessionKey,
     checkAuthorization,
@@ -82,6 +89,15 @@ export default function SessionKeyManager({
       await authorizeSessionKey(sessionKey.public_key, policyHash, expiryTimestamp, {
         skipModuleCheck: moduleEnabled === true,
       });
+      // If allocation was set, fund the session key now (transfer USDC + approve exchanges)
+      const amount = allocationUsdc?.trim() ? parseFloat(allocationUsdc) : 0;
+      if (amount > 0 && relayClient) {
+        await fundSessionKey({
+          sessionKeyId: sessionKey.session_key_id,
+          sessionKeyAddress: sessionKey.public_key,
+          amountUsdc: allocationUsdc!.trim(),
+        });
+      }
       setIsAuthorized(true);
       onSessionKeyAuthorized?.();
     } catch (err: unknown) {
@@ -204,14 +220,28 @@ export default function SessionKeyManager({
                   </div>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={handleAuthorize}
-                  disabled={isAuthorizing || isChecking}
-                  className={btnPrimary}
-                >
-                  {isAuthorizing ? "Authorizing…" : "Authorize on-chain"}
-                </button>
+                <>
+                  {allocationUsdc && parseFloat(allocationUsdc) > 0 && (
+                    <>
+                      <p className="text-[#a3a3a3] text-xs">
+                        Authorizing will also transfer {allocationUsdc} USDC to this session key and approve exchanges.
+                      </p>
+                      {!relayClient && (
+                        <p className="text-[#f59e0b] text-xs">
+                          Complete trading setup so we can transfer USDC when you authorize. You can still authorize now (key will have $0 until you create a new key with funding).
+                        </p>
+                      )}
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleAuthorize}
+                    disabled={isAuthorizing || isFunding || isChecking}
+                    className={btnPrimary}
+                  >
+                    {isAuthorizing ? "Authorizing…" : isFunding ? "Funding…" : "Authorize on-chain"}
+                  </button>
+                </>
               )}
             </div>
           )}

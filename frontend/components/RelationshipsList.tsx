@@ -7,13 +7,12 @@ import {
   pauseRelationship,
   updateRelationship,
   deleteRelationship,
+  withdrawSessionKeyFunds,
   repairSessionKeyPolicy,
   type RelationshipListItem,
   type UpdateRelationshipRequest,
 } from "@/lib/api";
 import { useWallet } from "@/providers/WalletContext";
-import { useTrading } from "@/providers/TradingContext";
-import useFundSessionKey from "@/hooks/useFundSessionKey";
 
 const inputClass =
   "w-full h-10 px-3 rounded-lg bg-[#0a0a0a] border border-[#262626] text-[#fafafa] text-sm placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#404040]";
@@ -21,8 +20,6 @@ const labelClass = "block text-[#a3a3a3] text-xs font-medium mb-1.5";
 
 export default function RelationshipsList() {
   const { safeAddress } = useWallet();
-  const { relayClient } = useTrading();
-  const { isFunding, error: fundError, fundSessionKey } = useFundSessionKey(relayClient);
   const [list, setList] = useState<RelationshipListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
@@ -32,8 +29,6 @@ export default function RelationshipsList() {
   const [lastActivateFailedId, setLastActivateFailedId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [repairingKeyId, setRepairingKeyId] = useState<string | null>(null);
-  const [fundRelId, setFundRelId] = useState<string | null>(null);
-  const [fundAmount, setFundAmount] = useState<string>("5");
 
   const fetchList = useCallback(async () => {
     if (!safeAddress) return;
@@ -123,9 +118,26 @@ export default function RelationshipsList() {
 
   const handleDeleteConfirm = async () => {
     if (!deleteConfirmId || !safeAddress) return;
+    const rel = list.find((r) => r.id === deleteConfirmId);
     setActingId(deleteConfirmId);
     setError(undefined);
     try {
+      // Withdraw session key balance back to Safe before deleting the relationship
+      if (rel?.session_key_id) {
+        try {
+          await withdrawSessionKeyFunds({
+            session_key_id: rel.session_key_id,
+            destination: safeAddress,
+            // no amount = withdraw full balance
+          });
+        } catch (withdrawErr) {
+          const msg = withdrawErr instanceof Error ? withdrawErr.message : String(withdrawErr);
+          // Proceed with delete if there was nothing to withdraw
+          if (!msg.includes("Nothing to withdraw") && !msg.includes("balance is 0")) {
+            throw withdrawErr;
+          }
+        }
+      }
       await deleteRelationship(deleteConfirmId, safeAddress);
       setDeleteConfirmId(null);
       await fetchList();
@@ -151,25 +163,6 @@ export default function RelationshipsList() {
       setError(err instanceof Error ? err.message : "Failed to repair session key");
     } finally {
       setRepairingKeyId(null);
-    }
-  };
-
-  const handleFundSessionKey = async (rel: RelationshipListItem) => {
-    if (!rel.session_key_id || !rel.session_key_address) return;
-    setFundRelId(rel.id);
-    setError(undefined);
-    try {
-      await fundSessionKey({
-        sessionKeyId: rel.session_key_id,
-        sessionKeyAddress: rel.session_key_address,
-        amountUsdc: fundAmount,
-      });
-      setFundRelId(null);
-      await fetchList();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to fund session key");
-    } finally {
-      setFundRelId(null);
     }
   };
 
@@ -362,8 +355,9 @@ export default function RelationshipsList() {
                         onClick={handleDeleteConfirm}
                         disabled={actingId !== null}
                         className="h-9 px-3 rounded-full bg-[#dc2626] text-white text-xs font-medium hover:bg-[#b91c1c] disabled:opacity-50"
+                        title={rel.session_key_id ? "Withdraw session key balance to your wallet, then delete" : undefined}
                       >
-                        {actingId === rel.id ? "Deleting…" : "Confirm delete"}
+                        {actingId === rel.id ? "Withdrawing & deleting…" : rel.session_key_id ? "Withdraw & delete" : "Confirm delete"}
                       </button>
                       <button
                         type="button"
@@ -404,35 +398,6 @@ export default function RelationshipsList() {
                     </button>
                   )}
                 </div>
-                {rel.session_key_id && rel.session_key_address && (
-                  <div className="mt-3 pt-3 border-t border-[#262626] flex flex-wrap items-center gap-2">
-                    <span className="text-[#a3a3a3] text-xs font-medium">Fund session key:</span>
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      placeholder="5"
-                      value={fundAmount}
-                      onChange={(e) => setFundAmount(e.target.value)}
-                      disabled={isFunding}
-                      className="w-24 h-9 px-2 rounded-lg bg-[#0a0a0a] border border-[#262626] text-[#fafafa] text-xs placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#404040] disabled:opacity-50"
-                    />
-                    <span className="text-[#737373] text-xs">USDC</span>
-                    <button
-                      type="button"
-                      onClick={() => handleFundSessionKey(rel)}
-                      disabled={isFunding || !relayClient || !fundAmount || parseFloat(fundAmount) <= 0}
-                      title="Transfer USDC from your Safe to this session key. Native USDC will be auto-swapped to USDC.e if needed."
-                      className="h-9 px-3 rounded-full bg-[#3b82f6] text-white text-xs font-medium hover:bg-[#2563eb] disabled:opacity-50 disabled:pointer-events-none"
-                    >
-                      {fundRelId === rel.id && isFunding ? "Funding…" : "Fund & approve"}
-                    </button>
-                    {!relayClient && (
-                      <span className="text-[#737373] text-xs">Connect wallet and complete trading setup to fund.</span>
-                    )}
-                    <span className="text-[#525252] text-xs w-full">Accepts native USDC (auto-swaps to USDC.e if needed).</span>
-                  </div>
-                )}
               </>
             )}
           </div>

@@ -156,6 +156,22 @@ pub async fn get_user_or_create(pool: &PgPool, email: &str) -> Result<Uuid> {
     Ok(row.get("id"))
 }
 
+/// Check if a wallet exists by address (returns true if found, false otherwise).
+pub async fn wallet_exists(pool: &PgPool, wallet_address: &str) -> Result<bool> {
+    let row = sqlx::query(
+        r#"
+        SELECT id
+        FROM wallets
+        WHERE chain = 'polygon' AND wallet_address = $1
+        "#,
+    )
+    .bind(wallet_address.to_lowercase())
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.is_some())
+}
+
 /// Get wallet ID by address (returns error if not found).
 pub async fn get_wallet_by_address(
     pool: &PgPool,

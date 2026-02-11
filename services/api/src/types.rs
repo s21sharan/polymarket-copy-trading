@@ -5,6 +5,13 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Query parameter for checking wallet existence.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckWalletExistsQuery {
+    /// Wallet address to check (0x...).
+    pub wallet_address: String,
+}
+
 /// Request to get or create a leader by proxy address (e.g. paste from user).
 #[derive(Debug, Clone, Deserialize)]
 pub struct GetOrCreateLeaderByAddressRequest {

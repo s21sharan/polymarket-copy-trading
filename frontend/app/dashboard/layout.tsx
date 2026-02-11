@@ -33,7 +33,7 @@ export default function DashboardLayout({
     if (hasRedirectedRef.current) return;
     if (!eoaAddress || !safeAddress) {
       hasRedirectedRef.current = true;
-      router.push("/onboard");
+      router.push("/start");
     }
   }, [eoaAddress, safeAddress, isRestoring, router, pathname]);
 
