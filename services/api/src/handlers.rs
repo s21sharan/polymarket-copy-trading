@@ -869,7 +869,10 @@ pub async fn approve_session_key_exchanges(
         "Approving CTF exchanges for session key"
     );
 
-    // 2. Submit approve transactions
+    // 2. Ensure session key has gas (auto-drip from gas tank if needed)
+    crate::onchain_tx::ensure_gas(&public_key).await?;
+
+    // 3. Submit approve transactions
     let tx_hashes = crate::onchain_tx::approve_exchanges(&private_key_bytes).await?;
 
     tracing::info!(
@@ -928,7 +931,10 @@ pub async fn withdraw_session_key_funds(
         "Withdrawing USDC.e from session key"
     );
 
-    // 3. Submit transfer transaction
+    // 3. Ensure session key has gas (auto-drip from gas tank if needed)
+    crate::onchain_tx::ensure_gas(&public_key).await?;
+
+    // 4. Submit transfer transaction
     let tx_hash = crate::onchain_tx::transfer_usdc(&private_key_bytes, &req.destination, amount).await?;
 
     Ok(Json(WithdrawSessionKeyResponse {

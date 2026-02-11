@@ -121,13 +121,88 @@ fn parse_address(addr: &str) -> Result<[u8; 20]> {
     Ok(arr)
 }
 
-/// Sign and submit a transaction from a session key.
+/// Minimum MATIC balance (in wei) before we top up from gas tank.
+/// 0.05 MATIC = 50_000_000_000_000_000 wei — enough for a couple of ERC-20 txs.
+const MIN_MATIC_WEI: u128 = 50_000_000_000_000_000;
+
+/// Amount of MATIC (in wei) to drip from gas tank.
+/// 0.1 MATIC = 100_000_000_000_000_000 wei — enough for several ERC-20 txs.
+const DRIP_MATIC_WEI: u64 = 100_000_000_000_000_000;
+
+/// Load the gas tank private key from environment.
+fn gas_tank_private_key() -> Result<Vec<u8>> {
+    let key_hex = std::env::var("GAS_TANK_PRIVATE_KEY")
+        .map_err(|_| ApiError::Config("GAS_TANK_PRIVATE_KEY not set".to_string()))?;
+    let hex_trimmed = key_hex.strip_prefix("0x").unwrap_or(&key_hex);
+    hex::decode(hex_trimmed)
+        .map_err(|_| ApiError::Config("GAS_TANK_PRIVATE_KEY is not valid hex".to_string()))
+}
+
+/// Get native MATIC balance (in wei) for an address.
+pub async fn get_matic_balance(address: &str) -> Result<u128> {
+    let rpc_url = polygon_rpc_url()?;
+    let client = reqwest::Client::new();
+    let resp = jsonrpc_call(&client, &rpc_url, "eth_getBalance", serde_json::json!([address, "latest"])).await?;
+    let hex_str = resp.as_str().unwrap_or("0x0");
+    let hex_trimmed = hex_str.strip_prefix("0x").unwrap_or(hex_str);
+    Ok(u128::from_str_radix(hex_trimmed, 16).unwrap_or(0))
+}
+
+/// Ensure a session key has enough MATIC for gas. If not, drip from gas tank.
+/// Returns the gas tank tx hash if a drip was needed, or None if balance was sufficient.
+pub async fn ensure_gas(session_key_address: &str) -> Result<Option<String>> {
+    let balance = get_matic_balance(session_key_address).await?;
+    if balance >= MIN_MATIC_WEI {
+        tracing::info!(
+            address = %session_key_address,
+            balance_wei = balance,
+            "Session key has sufficient MATIC for gas"
+        );
+        return Ok(None);
+    }
+
+    tracing::info!(
+        address = %session_key_address,
+        balance_wei = balance,
+        drip_wei = DRIP_MATIC_WEI,
+        "Session key low on MATIC, dripping from gas tank"
+    );
+
+    let gas_tank_key = gas_tank_private_key()?;
+    let tx_hash = send_tx_full(&gas_tank_key, session_key_address, vec![], DRIP_MATIC_WEI, 21_000).await?;
+
+    tracing::info!(
+        tx_hash = %tx_hash,
+        to = %session_key_address,
+        amount_wei = DRIP_MATIC_WEI,
+        "Gas tank drip submitted"
+    );
+
+    // Wait for the drip tx to be mined before proceeding
+    wait_for_tx(&tx_hash).await?;
+
+    Ok(Some(tx_hash))
+}
+
+/// Sign and submit a transaction. Supports both contract calls (data, value=0)
+/// and native transfers (empty data, value>0).
 ///
 /// Returns the transaction hash as a hex string.
 async fn send_tx(
     private_key_bytes: &[u8],
     to: &str,
     data: Vec<u8>,
+) -> Result<String> {
+    send_tx_full(private_key_bytes, to, data, 0, 60_000).await
+}
+
+/// Full send_tx with configurable value and gas limit.
+async fn send_tx_full(
+    private_key_bytes: &[u8],
+    to: &str,
+    data: Vec<u8>,
+    value_wei: u64,
+    gas_limit: u64,
 ) -> Result<String> {
     use k256::ecdsa::SigningKey;
     use sha3::{Keccak256, Digest};
@@ -146,23 +221,20 @@ async fn send_tx(
     // Use reqwest to call JSON-RPC
     let client = reqwest::Client::new();
 
-    // Get nonce
-    let nonce_resp = jsonrpc_call(&client, &rpc_url, "eth_getTransactionCount", serde_json::json!([sender, "latest"])).await?;
+    // Get nonce (use "pending" to include unconfirmed txs and avoid nonce collisions)
+    let nonce_resp = jsonrpc_call(&client, &rpc_url, "eth_getTransactionCount", serde_json::json!([sender, "pending"])).await?;
     let nonce = u64_from_hex(&nonce_resp)?;
 
     // Get gas price
     let gas_price_resp = jsonrpc_call(&client, &rpc_url, "eth_gasPrice", serde_json::json!([])).await?;
     let gas_price = u64_from_hex(&gas_price_resp)?;
 
-    // Estimate gas (use fixed 60k for ERC-20 approve/transfer)
-    let gas_limit: u64 = 60_000;
-
     // Build legacy transaction (Polygon supports legacy txs)
     let to_bytes = parse_address(to)?;
     let chain_id: u64 = 137;
 
     // RLP-encode the unsigned transaction for signing
-    let unsigned_tx = rlp_encode_unsigned_tx(nonce, gas_price, gas_limit, &to_bytes, 0, &data, chain_id);
+    let unsigned_tx = rlp_encode_unsigned_tx(nonce, gas_price, gas_limit, &to_bytes, value_wei, &data, chain_id);
 
     // Sign: keccak256(unsigned_rlp) then ECDSA sign
     let tx_hash_to_sign = Keccak256::digest(&unsigned_tx);
@@ -175,7 +247,7 @@ async fn send_tx(
     let v = recid.to_byte() as u64 + chain_id * 2 + 35; // EIP-155
 
     // RLP-encode signed transaction
-    let signed_tx = rlp_encode_signed_tx(nonce, gas_price, gas_limit, &to_bytes, 0, &data, v, &r_bytes, &s_bytes);
+    let signed_tx = rlp_encode_signed_tx(nonce, gas_price, gas_limit, &to_bytes, value_wei, &data, v, &r_bytes, &s_bytes);
     let raw_tx = format!("0x{}", hex::encode(&signed_tx));
 
     // Send
@@ -185,8 +257,41 @@ async fn send_tx(
         .ok_or_else(|| ApiError::Internal("No tx hash in response".to_string()))?
         .to_string();
 
-    tracing::info!(tx_hash = %tx_hash, sender = %sender, to = %to, "Transaction submitted");
+    tracing::info!(tx_hash = %tx_hash, sender = %sender, to = %to, value_wei = value_wei, "Transaction submitted");
     Ok(tx_hash)
+}
+
+/// Wait for a transaction to be mined (poll for receipt).
+async fn wait_for_tx(tx_hash: &str) -> Result<()> {
+    let rpc_url = polygon_rpc_url()?;
+    let client = reqwest::Client::new();
+
+    for attempt in 0..30 {
+        let resp = jsonrpc_call(
+            &client,
+            &rpc_url,
+            "eth_getTransactionReceipt",
+            serde_json::json!([tx_hash]),
+        )
+        .await;
+
+        match resp {
+            Ok(receipt) if !receipt.is_null() => {
+                let status = receipt.get("status").and_then(|s| s.as_str()).unwrap_or("0x0");
+                if status == "0x1" {
+                    tracing::info!(tx_hash = %tx_hash, attempt = attempt, "Transaction mined successfully");
+                    return Ok(());
+                } else {
+                    return Err(ApiError::Internal(format!("Transaction {} reverted", tx_hash)));
+                }
+            }
+            _ => {
+                // Not mined yet, wait and retry
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        }
+    }
+    Err(ApiError::Internal(format!("Transaction {} not mined after 60s", tx_hash)))
 }
 
 /// Call an eth_call (read-only) and return the raw hex result.
