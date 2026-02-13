@@ -10,6 +10,9 @@ pub const LEADER_DELTA_STREAM: &str = "leader.delta.v1";
 /// Redis stream for rebalance plans (produced).
 pub const REBALANCE_PLAN_STREAM: &str = "portfolio.rebalance_plan.v1";
 
+/// Redis stream for clob_ws to subscribe to tokens on demand (books ready for fast execution).
+pub const SUBSCRIBE_TOKENS_STREAM: &str = "clob_ws.subscribe_tokens";
+
 /// Consumer group name for this service.
 pub const CONSUMER_GROUP: &str = "portfolio_engine_cg";
 
@@ -246,6 +249,30 @@ pub async fn publish_rebalance_plan(
         "Published rebalance plan"
     );
 
+    // Notify clob_ws to subscribe to these tokens immediately (books on demand for 1.5s p95)
+    let token_ids: Vec<String> = plan
+        .targets
+        .iter()
+        .map(|t| t.token_id.clone())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if !token_ids.is_empty() {
+        let payload = serde_json::to_string(&token_ids).unwrap_or_default();
+        if let Err(e) = redis::cmd("XADD")
+            .arg(SUBSCRIBE_TOKENS_STREAM)
+            .arg("*")
+            .arg("token_ids")
+            .arg(&payload)
+            .query_async::<_, String>(conn)
+            .await
+        {
+            tracing::warn!(
+                error = %e,
+                "Failed to push token_ids to subscribe stream (clob_ws on-demand books)"
+            );
+        }
+    }
+
     Ok(stream_id)
 }
 
@@ -257,6 +284,7 @@ mod tests {
     fn test_stream_constants() {
         assert_eq!(LEADER_DELTA_STREAM, "leader.delta.v1");
         assert_eq!(REBALANCE_PLAN_STREAM, "portfolio.rebalance_plan.v1");
+        assert_eq!(SUBSCRIBE_TOKENS_STREAM, "clob_ws.subscribe_tokens");
         assert_eq!(CONSUMER_GROUP, "portfolio_engine_cg");
         assert_eq!(DOWNSTREAM_CONSUMER_GROUP, "execution_engine_cg");
     }

@@ -1,0 +1,261 @@
+# =============================================================================
+# Docker Compose - MOCK TRADING STACK (isolated)
+# =============================================================================
+#
+# Use this when you want to run mock copy trading only. It uses a separate
+# Redis instance so mock order intents and fill events never mix with the
+# main stack. Mock trading is disabled in the main compose (MOCK_TRADING_ENABLED=false).
+#
+# Usage:
+#   docker compose -f docker-compose.mock.yml up -d
+#   docker compose -f docker-compose.mock.yml down
+#
+# The project name below keeps this stack separate from the main stack, so you
+# won't see "orphan containers" (e.g. copytrading-redis from the main compose).
+#
+# Optional: use a separate Postgres for full isolation (e.g. DATABASE_URL in
+# .env.mock pointing to another DB). Otherwise the same DATABASE_URL as main
+# is used (mock accounts live in the same DB; only Redis is isolated).
+#
+# Ports: API 3002, Redis 6380 so you can run this alongside the main stack
+# if needed (e.g. main on 3001/6379, mock on 3002/6380).
+#
+# =============================================================================
+
+name: polymarket-mock
+
+services:
+  # ---------------------------------------------------------------------------
+  # Mock stack Redis (isolated from main redis)
+  # ---------------------------------------------------------------------------
+  redis-mock:
+    image: redis:7-alpine
+    container_name: copytrading-mock-redis
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_mock_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # API (mock stack) - admin mock endpoints + same API for pipeline
+  # ---------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-api
+    command: ["./api"]
+    ports:
+      - "3002:3001"
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - API_HOST=0.0.0.0
+      - API_PORT=3001
+      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-https://polygon-rpc.com}
+      - SESSION_KEY_MODULE_ADDRESS=${SESSION_KEY_MODULE_ADDRESS}
+      - SMART_WALLET_CONTRACT_ADDRESS=${SMART_WALLET_CONTRACT_ADDRESS}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - GAS_TANK_PRIVATE_KEY=${GAS_TANK_PRIVATE_KEY}
+      - RUST_LOG=${RUST_LOG:-info}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:3001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # Chain Watcher (mock stack)
+  # ---------------------------------------------------------------------------
+  chain_watcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-chain-watcher
+    command: ["./chain_watcher"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - POLYGON_WS_URL=${POLYGON_WS_URL}
+      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
+      - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
+      - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-10}
+      - CATCHUP_BATCH_SIZE=${CATCHUP_BATCH_SIZE:-9}
+      - CATCHUP_MAX_BLOCKS=${CATCHUP_MAX_BLOCKS:-5000}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # Portfolio Engine (mock stack)
+  # ---------------------------------------------------------------------------
+  portfolio_engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-portfolio-engine
+    command: ["./portfolio_engine"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - CONSUMER_NAME=portfolio_engine
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # Execution Engine (mock stack)
+  # ---------------------------------------------------------------------------
+  execution_engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-execution-engine
+    command: ["./execution_engine"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - CONSUMER_NAME=execution_engine
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+      clob_ws:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # Order Router (mock stack) - MOCK_TRADING_ENABLED=true, uses mock Redis
+  # ---------------------------------------------------------------------------
+  order_router:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-order-router
+    command: ["./order_router"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - CONSUMER_NAME=order_router
+      - MOCK_TRADING_ENABLED=true
+      - CLOB_REST_URL=${CLOB_REST_URL:-https://clob.polymarket.com}
+      - MAGIC_SIGNER_SERVICE_URL=http://signer:3001
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - POLYMARKET_BUILDER_API_KEY=${POLYMARKET_BUILDER_API_KEY:-}
+      - POLYMARKET_BUILDER_SECRET=${POLYMARKET_BUILDER_SECRET:-}
+      - POLYMARKET_BUILDER_PASSPHRASE=${POLYMARKET_BUILDER_PASSPHRASE:-}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+      signer:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # Signer (mock stack)
+  # ---------------------------------------------------------------------------
+  signer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-signer
+    command: ["./signer"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - SIGNER_HOST=0.0.0.0
+      - SIGNER_PORT=3001
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # CLOB WebSocket (mock stack) - required for real order books (same as main)
+  # Populates Redis book cache so execution_engine can price orders for mock and real.
+  # ---------------------------------------------------------------------------
+  clob_ws:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-clob-ws
+    command: ["./clob_ws"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - CLOB_WS_URL=${CLOB_WS_URL:-wss://ws-subscriptions-clob.polymarket.com/ws/market}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+  # ---------------------------------------------------------------------------
+  # Reconciler (mock stack - skips mock wallets via WHERE is_mock = false)
+  # ---------------------------------------------------------------------------
+  reconciler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: copytrading-mock-reconciler
+    command: ["./reconciler"]
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis-mock:6379
+      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
+      - RECONCILE_INTERVAL_SECS=${RECONCILE_INTERVAL_SECS:-300}
+      - RUST_LOG=${RUST_LOG:-info}
+    depends_on:
+      redis-mock:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - copytrading-mock
+
+# -----------------------------------------------------------------------------
+# Networks
+# -----------------------------------------------------------------------------
+networks:
+  copytrading-mock:
+    driver: bridge
+
+# -----------------------------------------------------------------------------
+# Volumes (isolated from main stack)
+# -----------------------------------------------------------------------------
+volumes:
+  redis_mock_data:

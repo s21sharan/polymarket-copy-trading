@@ -1,11 +1,13 @@
 //! Main consumer loop for the Execution Engine.
+//! Books come from clob_ws (on-demand subscription when portfolio_engine publishes a plan).
+//! Resolution comes from CLOB WS market_resolved (Redis resolved_token_ids).
 
 use sqlx::PgPool;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::config::Config;
-use crate::error::Result;
+use crate::error::{ExecutionEngineError, Result};
 use crate::order_intent_generator::generate_order_intent;
 use crate::redis_ops;
 use crate::risk_checker::check_risk_for_target;
@@ -44,6 +46,7 @@ struct RebalancePlanV1 {
 }
 
 /// Run the main consumer loop.
+/// Books are provided by clob_ws (subscribed on demand when plan is published).
 pub async fn run(
     config: &Config,
     db_pool: Arc<PgPool>,
@@ -105,7 +108,7 @@ pub async fn run(
             // Process the plan
             let process_result = process_plan(
                 config,
-                &db_pool,
+                db_pool.as_ref(),
                 redis_conn,
                 &msg.plan,
             ).await;
@@ -187,21 +190,46 @@ async fn process_plan(
     let mut with_book = 0usize;
     let mut risk_rejected = 0usize;
     let mut intents_published = 0usize;
+    let mut resolved_skipped = 0usize;
 
-    // Process each target
+    // Process each target (book from clob_ws, resolution from WS market_resolved in Redis)
     for target in &plan.targets {
-        // Get book cache
+        // Skip resolved markets (from CLOB WS market_resolved message)
+        if redis_ops::is_token_resolved(redis_conn, &target.token_id).await? {
+            resolved_skipped += 1;
+            tracing::debug!(
+                token_id = %target.token_id,
+                market_id = %target.market_id,
+                "Market resolved (WS), skipping target"
+            );
+            continue;
+        }
+
         let book = match redis_ops::get_book_cache(redis_conn, &target.token_id).await? {
-            Some(book) => book,
+            Some(b) => b,
             None => {
-                tracing::warn!(
+                tracing::debug!(
                     token_id = %target.token_id,
-                    "Book cache not found, skipping target"
+                    "Book not in cache yet (clob_ws subscribes on plan publish), skipping target"
                 );
                 continue;
             }
         };
         with_book += 1;
+
+        // Skip targets for markets that are likely resolved/closed (very low liquidity from
+        // minimal CLOB data). Avoids "Insufficient market liquidity" rejections for dead markets.
+        if book.is_likely_resolved() {
+            resolved_skipped += 1;
+            let liquidity = book.liquidity_usdc().unwrap_or(Decimal::ZERO);
+            tracing::debug!(
+                token_id = %target.token_id,
+                market_id = %target.market_id,
+                liquidity_usdc = %liquidity,
+                "Market likely resolved or closed, skipping target"
+            );
+            continue;
+        }
 
         // Convert outcome string to Outcome enum
         let outcome = match target.outcome.as_str() {
@@ -224,7 +252,6 @@ async fn process_plan(
 
         match risk_result {
             risk::RiskCheckResult::Approved => {
-                // Generate order intent
                 let intent = match generate_order_intent(
                     plan_id,
                     relationship_id,
@@ -235,7 +262,14 @@ async fn process_plan(
                     config.max_slippage_bps,
                     config.book_stale_ms,
                 ) {
-                    Ok(intent) => intent,
+                    Ok(i) => i,
+                    Err(ExecutionEngineError::BookStale { .. }) => {
+                        tracing::debug!(
+                            token_id = %target.token_id,
+                            "Book stale (clob_ws will refresh); skipping target"
+                        );
+                        continue;
+                    }
                     Err(e) => {
                         tracing::warn!(
                             error = %e,
@@ -288,6 +322,7 @@ async fn process_plan(
         plan_id = %plan_id,
         targets_with_book = with_book,
         missing_book = missing_book,
+        resolved_skipped = resolved_skipped,
         risk_rejected = risk_rejected,
         intents_published = intents_published,
         "Plan processed"

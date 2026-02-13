@@ -1,6 +1,9 @@
 # =============================================================================
-# Docker Compose for Polymarket Copy Trading System
+# Docker Compose for Polymarket Copy Trading System (main / production)
 # =============================================================================
+#
+# Mock trading is disabled here (MOCK_TRADING_ENABLED=false). For isolated
+# mock testing use: docker compose -f docker-compose.mock.yml up -d
 #
 # Usage:
 #   docker compose up -d              # Start all services
@@ -87,6 +90,7 @@ services:
       - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
       - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-10}
       - CATCHUP_BATCH_SIZE=${CATCHUP_BATCH_SIZE:-9}
+      - CATCHUP_MAX_BLOCKS=${CATCHUP_MAX_BLOCKS:-5000}
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
       redis:
@@ -133,6 +137,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      clob_ws:
+        condition: service_started
     restart: unless-stopped
     networks:
       - copytrading
@@ -150,6 +156,7 @@ services:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis:6379
       - CONSUMER_NAME=order_router
+      - MOCK_TRADING_ENABLED=false
       - CLOB_REST_URL=${CLOB_REST_URL:-https://clob.polymarket.com}
       - MAGIC_SIGNER_SERVICE_URL=http://signer:3001
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}

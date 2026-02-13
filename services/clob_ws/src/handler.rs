@@ -1,24 +1,41 @@
 //! Message handler for processing WebSocket messages.
 
-use clob::WsMessage;
+use clob::{WsBookLevel, WsBookUpdate, WsMessage};
+use redis::aio::MultiplexedConnection;
+use rust_decimal::Decimal;
+use std::sync::Arc;
+use tokio::sync::Mutex;
 use tracing::{debug, error, info, warn};
 
 use crate::book_cache::BookCache;
 use crate::error::ClobWsError;
 use crate::fill_emitter::FillEmitter;
+use crate::resolved;
+
+/// Placeholder size for price_change-derived book levels (we only get best bid/ask, not depth).
+fn price_change_placeholder_size() -> Decimal {
+    Decimal::from(1000)
+}
 
 /// Handles incoming WebSocket messages.
 pub struct MessageHandler {
     book_cache: BookCache,
     fill_emitter: FillEmitter,
+    /// Redis connection for writing resolved token IDs (from market_resolved WS messages).
+    redis_resolved: Arc<Mutex<MultiplexedConnection>>,
 }
 
 impl MessageHandler {
     /// Create a new message handler.
-    pub fn new(book_cache: BookCache, fill_emitter: FillEmitter) -> Self {
+    pub fn new(
+        book_cache: BookCache,
+        fill_emitter: FillEmitter,
+        redis_resolved: Arc<Mutex<MultiplexedConnection>>,
+    ) -> Self {
         Self {
             book_cache,
             fill_emitter,
+            redis_resolved,
         }
     }
 
@@ -54,6 +71,48 @@ impl MessageHandler {
                 // Ignore heartbeat messages
                 debug!("Received heartbeat");
             }
+            WsMessage::LastTradePrice(_) => {
+                // Public last-trade event; we don't use it for book cache (we use book/price_change).
+                debug!("Received last_trade_price (ignored)");
+            }
+            WsMessage::PriceChange(pc) => {
+                // Polymarket sends price_change frequently with best_bid/best_ask per asset.
+                // Convert each item to a minimal book update so execution_engine has prices.
+                for item in &pc.price_changes {
+                    if let (Some(bid), Some(ask)) = (item.best_bid, item.best_ask) {
+                        let update = WsBookUpdate {
+                            asset_id: item.asset_id.clone(),
+                            market: pc.market.clone(),
+                            bids: vec![WsBookLevel {
+                                price: bid,
+                                size: price_change_placeholder_size(),
+                            }],
+                            asks: vec![WsBookLevel {
+                                price: ask,
+                                size: price_change_placeholder_size(),
+                            }],
+                            timestamp: pc.timestamp,
+                            hash: item.hash.clone(),
+                        };
+                        if let Err(e) = self.book_cache.process_update(update).await {
+                            warn!("Failed to apply price_change to book cache: {}", e);
+                        }
+                    }
+                }
+            }
+            WsMessage::MarketResolved(data) => {
+                // CLOB WS sends market_resolved when a market closes; both outcome tokens are untradeable.
+                let mut conn = self.redis_resolved.lock().await;
+                if let Err(e) = resolved::mark_resolved_tokens(&mut *conn, &data.assets_ids).await {
+                    warn!("Failed to mark resolved tokens in Redis: {}", e);
+                } else {
+                    info!(
+                        market = %data.market,
+                        token_count = data.assets_ids.len(),
+                        "Market resolved (WS); tokens marked resolved"
+                    );
+                }
+            }
         }
 
         Ok(())
@@ -87,7 +146,13 @@ mod tests {
             .await
             .expect("Failed to connect to Redis");
         
-        let redis_fill = RedisClient::open(redis_url)
+        let redis_fill = RedisClient::open(redis_url.clone())
+            .expect("Failed to create Redis client")
+            .get_multiplexed_async_connection()
+            .await
+            .expect("Failed to connect to Redis");
+
+        let redis_resolved = RedisClient::open(redis_url)
             .expect("Failed to create Redis client")
             .get_multiplexed_async_connection()
             .await
@@ -104,7 +169,11 @@ mod tests {
 
         let book_cache = BookCache::new(redis_book);
         let fill_emitter = FillEmitter::new(redis_fill, db);
-        MessageHandler::new(book_cache, fill_emitter)
+        MessageHandler::new(
+            book_cache,
+            fill_emitter,
+            Arc::new(Mutex::new(redis_resolved)),
+        )
     }
 
     // ==================== Message Routing Tests ====================

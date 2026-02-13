@@ -2,6 +2,7 @@
 
 use chrono::{NaiveDate, Utc};
 use rust_decimal::Decimal;
+use rust_decimal::MathematicalOps;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -196,7 +197,8 @@ pub async fn get_follower_wallet_address(
 
 /// Calculate current exposure per market and total for a relationship.
 /// Returns (per_market_exposure, total_exposure).
-/// Exposure = abs(position.balance * token_price) for each position.
+/// Exposure = abs(balance_human * token_price) in USDC. Position balance is stored in raw
+/// token units (on-chain), so we scale by 10^-decimals from market_tokens.
 pub async fn get_current_exposure(
     pool: &PgPool,
     relationship_id: Uuid,
@@ -209,7 +211,8 @@ pub async fn get_current_exposure(
         SELECT
             p.token_id,
             p.balance::text as balance,
-            mt.market_id
+            mt.market_id,
+            mt.decimals
         FROM positions p
         JOIN market_tokens mt ON mt.token_id = p.token_id
         WHERE p.owner_wallet_addr = $1
@@ -227,18 +230,21 @@ pub async fn get_current_exposure(
         let token_id: String = row.get("token_id");
         let balance_str: String = row.get("balance");
         let market_id: String = row.get("market_id");
+        let decimals: i32 = row.get::<i32, _>("decimals");
 
-        let balance = Decimal::from_str(&balance_str).unwrap_or(Decimal::ZERO);
-        
+        let balance_raw = Decimal::from_str(&balance_str).unwrap_or(Decimal::ZERO);
+        let divisor = Decimal::from(10i64).powi(decimals as i64);
+        let balance_human = balance_raw / divisor;
+
         // Get token price, default to 0 if not found
         let price = token_prices.get(&token_id).copied().unwrap_or(Decimal::ZERO);
-        
-        // Exposure = abs(balance * price)
-        let exposure = balance.abs() * price;
+
+        // Exposure in USDC = abs(balance_human * price)
+        let exposure = balance_human.abs() * price;
 
         // Add to per-market exposure
         *per_market.entry(market_id).or_insert(Decimal::ZERO) += exposure;
-        
+
         // Add to total exposure
         total += exposure;
     }
@@ -276,6 +282,51 @@ pub async fn get_daily_realized_pnl(
         // No entry in daily_risk means no trades today, so PnL is zero
         Ok(Decimal::ZERO)
     }
+}
+
+/// Check if a relationship's follower wallet is a mock account.
+pub async fn is_mock_relationship(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<bool> {
+    let row = sqlx::query(
+        r#"
+        SELECT w.is_mock
+        FROM copy_relationships cr
+        JOIN wallets w ON w.id = cr.follower_wallet_id
+        WHERE cr.id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|r| r.get::<bool, _>("is_mock")).unwrap_or(false))
+}
+
+/// Get mock USDC balance for a relationship's follower wallet.
+/// Returns None if not a mock account.
+pub async fn get_mock_usdc_balance(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<Option<Decimal>> {
+    let row = sqlx::query(
+        r#"
+        SELECT mb.usdc_balance::text as usdc_balance
+        FROM mock_balances mb
+        JOIN wallets w ON w.id = mb.wallet_id
+        JOIN copy_relationships cr ON cr.follower_wallet_id = w.id
+        WHERE cr.id = $1 AND w.is_mock = true
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.and_then(|r| {
+        let s: String = r.get("usdc_balance");
+        Decimal::from_str(&s).ok()
+    }))
 }
 
 #[cfg(test)]

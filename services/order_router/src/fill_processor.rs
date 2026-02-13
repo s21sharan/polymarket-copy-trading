@@ -6,7 +6,8 @@ use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::db::{
-    get_order_by_client_id, insert_fill, update_order_on_fill, update_position,
+    get_order_by_client_id, insert_fill, is_mock_wallet_by_relationship,
+    update_mock_balance, update_order_on_fill, update_position,
 };
 use crate::error::{Result, OrderRouterError};
 use crate::redis_ops::{ack_message, FillEventMessage};
@@ -80,6 +81,30 @@ pub async fn process_fill_event(
     };
 
     update_position(&db, relationship_id, &fill.token_id, position_delta).await?;
+
+    // 5. If mock account and mock trading enabled, update mock USDC balance
+    let mock_trading_enabled = std::env::var("MOCK_TRADING_ENABLED")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+    if mock_trading_enabled && is_mock_wallet_by_relationship(&db, relationship_id).await.unwrap_or(false) {
+        let usdc_delta = match fill.side {
+            Side::Buy => -(fill.filled_size * fill.avg_price + fill.fee_paid),
+            Side::Sell => fill.filled_size * fill.avg_price - fill.fee_paid,
+        };
+        if let Err(e) = update_mock_balance(&db, relationship_id, usdc_delta).await {
+            tracing::warn!(
+                client_order_id = %client_order_id,
+                error = %e,
+                "Failed to update mock USDC balance"
+            );
+        } else {
+            tracing::info!(
+                client_order_id = %client_order_id,
+                usdc_delta = %usdc_delta,
+                "Updated mock USDC balance"
+            );
+        }
+    }
 
     tracing::info!(
         client_order_id = %client_order_id,

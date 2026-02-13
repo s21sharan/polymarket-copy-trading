@@ -8,9 +8,10 @@ use std::sync::Arc;
 use crate::clob_client::submit_order;
 use crate::db::{
     create_order, get_follower_wallet_address, get_magic_session_credentials_optional,
-    get_relationship_session_key, update_order_status, SessionKeyInfo,
+    get_relationship_session_key, is_mock_relationship, update_order_status, SessionKeyInfo,
 };
 use crate::error::{Result, OrderRouterError};
+use crate::mock_fill_simulator;
 use crate::redis_ops::{ack_message, publish_order_submit_result, OrderIntentMessage};
 use crate::typed_data_builder::build_typed_data_for_order;
 use crate::types::{OrderIntentV1, OrderSubmitResultV1, OrderStatus, SignedOrderV1};
@@ -27,6 +28,7 @@ pub async fn process_order_intent<C: ClobClient>(
     global_clob_client: &C, // Used for session-key relationships when no Magic session
     message: OrderIntentMessage,
     _signing_service_url: &str,
+    redis_url: &str,
 ) -> Result<OrderSubmitResultV1> {
     let intent = &message.intent;
     let client_order_id = intent.client_order_id;
@@ -83,6 +85,19 @@ pub async fn process_order_intent<C: ClobClient>(
                 });
             }
             return Err(e);
+        }
+    }
+
+    // 1b. Mock path only when MOCK_TRADING_ENABLED is set (isolated mock stack).
+    // Main production stack should run with MOCK_TRADING_ENABLED=false or unset.
+    let mock_trading_enabled = std::env::var("MOCK_TRADING_ENABLED")
+        .map(|v| v == "true" || v == "1")
+        .unwrap_or(false);
+
+    if mock_trading_enabled {
+        let is_mock = is_mock_relationship(&db, intent.relationship_id).await?;
+        if is_mock {
+            return process_mock_order_intent(db, redis_url, intent).await;
         }
     }
 
@@ -266,5 +281,61 @@ pub async fn process_order_intent<C: ClobClient>(
     );
 
     Ok(submit_result)
+}
+
+/// Process a mock order intent: skip signing and CLOB submission,
+/// generate a mock exchange_order_id, set status to ACCEPTED, and
+/// spawn streaming partial fills in the background.
+async fn process_mock_order_intent(
+    db: Arc<PgPool>,
+    redis_url: &str,
+    intent: &OrderIntentV1,
+) -> Result<OrderSubmitResultV1> {
+    let client_order_id = intent.client_order_id;
+
+    // Generate mock exchange order ID
+    let exchange_order_id = format!("mock-{}", uuid::Uuid::new_v4());
+
+    tracing::info!(
+        client_order_id = %client_order_id,
+        exchange_order_id = %exchange_order_id,
+        "Processing MOCK order intent (skipping signing and CLOB)"
+    );
+
+    // Update order status to ACCEPTED (skip SIGNED step)
+    update_order_status(
+        &db,
+        client_order_id,
+        "ACCEPTED",
+        Some(&exchange_order_id),
+        None,
+    )
+    .await?;
+
+    // Load simulation config from database
+    let config = mock_fill_simulator::load_simulation_config(&db).await?;
+
+    // Spawn background task for streaming partial fills
+    mock_fill_simulator::spawn_mock_fills(
+        db,
+        redis_url.to_string(),
+        exchange_order_id.clone(),
+        client_order_id,
+        intent.token_id.clone(),
+        intent.side,
+        intent.size,
+        intent.limit_price,
+        config,
+    );
+
+    // Return successful OrderSubmitResultV1
+    Ok(OrderSubmitResultV1 {
+        schema: OrderSubmitResultV1::SCHEMA.to_string(),
+        client_order_id,
+        status: OrderStatus::Accepted,
+        exchange_order_id: Some(exchange_order_id),
+        submitted_at_ms: Utc::now().timestamp_millis(),
+        error: None,
+    })
 }
 
