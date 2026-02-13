@@ -8,6 +8,7 @@ const links = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/leader", label: "Leader" },
   { href: "/settings", label: "Settings" },
+  { href: "/admin/mock", label: "Admin" },
 ];
 
 export default function TopNav() {

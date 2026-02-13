@@ -16,15 +16,29 @@ use chain_watcher::{
     redis_ops, watcher, ChainWatcherError,
 };
 
-/// True if the error indicates the RPC has pruned history and can't serve old blocks.
-fn is_history_pruned_error(e: &ChainWatcherError) -> bool {
+/// True if catch-up failed in a way we can recover from by advancing the cursor
+/// and continuing with live watcher only (no historical replay).
+fn is_catchup_recoverable_error(e: &ChainWatcherError) -> bool {
     let ChainWatcherError::Rpc(chain_err) = e else {
         return false;
     };
     let ChainError::Rpc { code, message } = chain_err else {
         return false;
     };
-    *code == -32701 || message.to_lowercase().contains("pruned")
+    let msg = message.to_lowercase();
+    // Pruned history (e.g. free public nodes)
+    if *code == -32701 || msg.contains("pruned") {
+        return true;
+    }
+    // Alchemy "Unable to complete request at this time" / rate limit / overload
+    if *code == -32001 || msg.contains("unable to complete request") {
+        return true;
+    }
+    // WebSocket / pubsub shutdown (e.g. "Pubsub service request channel closed")
+    if msg.contains("request channel closed") || msg.contains("shutting down") {
+        return true;
+    }
+    false
 }
 
 #[tokio::main]
@@ -107,9 +121,18 @@ async fn main() -> anyhow::Result<()> {
 
     // Run catch-up if needed
     if last_processed_block < current_block {
-        tracing::info!("Running catch-up for missed blocks");
+        let gap = current_block - last_processed_block;
+        if last_processed_block > 0 && gap > config.max_catchup_blocks {
+            tracing::warn!(
+                gap = gap,
+                max_catchup_blocks = config.max_catchup_blocks,
+                "Block gap exceeds max catch-up; advancing cursor to current and continuing with live watcher only"
+            );
+            db::set_catchup_cursor(&db_pool, current_block).await?;
+        } else {
+            tracing::info!("Running catch-up for missed blocks");
 
-        if let Err(e) = catchup::run_catchup(
+            if let Err(e) = catchup::run_catchup(
             &config,
             db_pool.clone(),
             &mut redis_conn,
@@ -121,18 +144,19 @@ async fn main() -> anyhow::Result<()> {
         )
         .await
         {
-            // RPCs with pruned history (e.g. free public nodes) can't serve old blocks.
+            // Recoverable: pruned history, rate limit (-32001), or WS shutdown.
             // Advance cursor and continue with live watcher only.
-            if is_history_pruned_error(&e) {
+            if is_catchup_recoverable_error(&e) {
                 tracing::warn!(
                     error = %e,
                     current_block = current_block,
-                    "Catch-up failed: RPC does not support full history (pruned). Advancing cursor and continuing with live watcher only."
+                    "Catch-up failed (recoverable). Advancing cursor and continuing with live watcher only."
                 );
                 db::set_catchup_cursor(&db_pool, current_block).await?;
             } else {
                 return Err(e.into());
             }
+        }
         }
     }
 

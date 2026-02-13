@@ -14,17 +14,27 @@ use crate::types::{
 
 /// Get all active leaders.
 pub async fn get_leaders(pool: &PgPool) -> Result<Vec<LeaderResponse>> {
+    get_leaders_inner(pool, true).await
+}
+
+/// Get all leaders (optionally only active). Used by admin mock dropdown so any leader can be selected.
+pub async fn get_all_leaders(pool: &PgPool) -> Result<Vec<LeaderResponse>> {
+    get_leaders_inner(pool, false).await
+}
+
+async fn get_leaders_inner(pool: &PgPool, active_only: bool) -> Result<Vec<LeaderResponse>> {
     let rows = sqlx::query(
-        r#"
-        SELECT
-            id,
-            display_name,
-            leader_proxy_addr,
-            is_active
-        FROM leaders
-        WHERE is_active = true
-        ORDER BY created_at DESC
-        "#,
+        if active_only {
+            r#"
+            SELECT id, display_name, leader_proxy_addr, is_active
+            FROM leaders WHERE is_active = true ORDER BY created_at DESC
+            "#
+        } else {
+            r#"
+            SELECT id, display_name, leader_proxy_addr, is_active
+            FROM leaders ORDER BY created_at DESC
+            "#
+        },
     )
     .fetch_all(pool)
     .await?;

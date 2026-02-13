@@ -1,5 +1,7 @@
 //! API service library.
 
+pub mod admin_db;
+pub mod admin_handlers;
 pub mod clob_auth;
 pub mod config;
 pub mod db;

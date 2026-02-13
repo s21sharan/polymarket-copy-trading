@@ -56,7 +56,9 @@ impl CatchupDatabase for PostgresCatchupDatabase {
             SELECT DISTINCT l.id
             FROM leaders l
             JOIN copy_relationships cr ON cr.leader_id = l.id
+            JOIN wallets w ON w.id = cr.follower_wallet_id
             WHERE cr.status = 'ACTIVE'
+              AND w.is_mock = false
             "#,
         )
         .fetch_all(&self.pool)

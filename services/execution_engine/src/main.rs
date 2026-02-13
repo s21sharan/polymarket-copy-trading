@@ -78,7 +78,7 @@ async fn main() -> anyhow::Result<()> {
         let _ = shutdown_tx_clone.send(());
     });
 
-    // Run main consumer loop
+    // Run main consumer loop (books from clob_ws, resolution from WS market_resolved in Redis)
     tracing::info!("Starting consumer loop");
 
     let result = consumer::run(&config, db_pool.clone(), &mut redis_conn, shutdown_rx).await;

@@ -23,7 +23,7 @@ use tower_http::{
 use tracing_subscriber::EnvFilter;
 use serde_json::json;
 
-use api::{config::Config, handlers};
+use api::{config::Config, admin_handlers, handlers};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -109,6 +109,15 @@ async fn main() -> anyhow::Result<()> {
         .route("/test/order", post(handlers::place_test_order))
         .route("/debug/relationships", get(handlers::debug_list_all_relationships))
         .route("/debug/fix-relationship-session", post(handlers::debug_fix_relationship_magic_session))
+        // Admin mock trading routes
+        .route("/admin/leaders", get(admin_handlers::get_admin_leaders))
+        .route("/admin/mock-accounts", get(admin_handlers::list_mock_accounts).post(admin_handlers::create_mock_account))
+        .route("/admin/mock-accounts/:id", get(admin_handlers::get_mock_account).delete(admin_handlers::delete_mock_account))
+        .route("/admin/mock-accounts/:id/balance", patch(admin_handlers::update_mock_balance))
+        .route("/admin/mock-accounts/:id/session-key", post(admin_handlers::create_mock_session_key))
+        .route("/admin/mock-accounts/:id/relationship", post(admin_handlers::create_mock_relationship))
+        .route("/admin/mock-accounts/:id/performance", get(admin_handlers::get_mock_performance))
+        .route("/admin/mock-config", get(admin_handlers::get_mock_config).put(admin_handlers::update_mock_config))
         .layer(
             ServiceBuilder::new()
                 .layer(TraceLayer::new_for_http())

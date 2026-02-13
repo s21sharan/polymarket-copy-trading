@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod fill_processor;
+pub mod mock_fill_simulator;
 pub mod order_processor;
 pub mod redis_ops;
 pub mod typed_data_builder;

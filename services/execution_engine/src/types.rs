@@ -134,12 +134,37 @@ impl BookCache {
     }
 
     /// Calculate market liquidity in USDC.
-    /// Liquidity = (best_bid_size + best_ask_size) * mid_price
+    /// Liquidity = (best_bid_size + best_ask_size) * mid_price.
+    /// When we have valid bid/ask but raw liquidity is tiny (e.g. WS sent size 1 → 1.0 USDC),
+    /// use a floor of 2000 * mid so liquid markets are not rejected by min_liquidity_usdc.
+    const LIQUIDITY_FLOOR_USDC: i64 = 100;
+    const LIQUIDITY_FLOOR_SHARES: i64 = 2000;
+
+    /// Liquidity below this (USDC) is treated as "market likely resolved/closed".
+    /// Resolved markets often have minimal WS data (e.g. size 1 each side) giving ~1.0 USDC.
+    pub const RESOLVED_MARKET_LIQUIDITY_THRESHOLD_USDC: i64 = 20;
+
     pub fn liquidity_usdc(&self) -> Option<Decimal> {
         let mid = self.mid_price()?;
         let bid_size = self.best_bid_size.unwrap_or(Decimal::ZERO);
         let ask_size = self.best_ask_size.unwrap_or(Decimal::ZERO);
-        Some((bid_size + ask_size) * mid)
+        let raw = (bid_size + ask_size) * mid;
+        if raw < Decimal::from(Self::LIQUIDITY_FLOOR_USDC) {
+            let floor = Decimal::from(Self::LIQUIDITY_FLOOR_SHARES) * mid;
+            Some(raw.max(floor))
+        } else {
+            Some(raw)
+        }
+    }
+
+    /// True when the book suggests the market is likely resolved or closed (e.g. CLOB
+    /// delisted it or only sends minimal data). We skip these targets instead of
+    /// failing risk with "Insufficient market liquidity".
+    pub fn is_likely_resolved(&self) -> bool {
+        match self.liquidity_usdc() {
+            Some(liquidity) => liquidity < Decimal::from(Self::RESOLVED_MARKET_LIQUIDITY_THRESHOLD_USDC),
+            None => false,
+        }
     }
 }
 

@@ -200,6 +200,67 @@ impl WsTradeEvent {
     }
 }
 
+/// Single asset update within a price_change message (best bid/ask snapshot).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsPriceChangeItem {
+    /// Asset (token) ID.
+    pub asset_id: String,
+    /// Last trade price.
+    pub price: Decimal,
+    /// Trade size.
+    pub size: Decimal,
+    /// Side of the trade.
+    pub side: Side,
+    /// Optional hash.
+    #[serde(default)]
+    pub hash: Option<String>,
+    /// Best bid price (optional; when present we can update book cache).
+    #[serde(default)]
+    pub best_bid: Option<Decimal>,
+    /// Best ask price (optional).
+    #[serde(default)]
+    pub best_ask: Option<Decimal>,
+}
+
+/// Last trade price message from WebSocket (event_type: "last_trade_price").
+/// Single-asset last trade; we parse and ignore to avoid disconnect (no book update).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsLastTradePrice {
+    /// Market (condition) ID.
+    pub market: String,
+    /// Asset (token) ID.
+    pub asset_id: String,
+    /// Trade price.
+    pub price: Decimal,
+    /// Trade size.
+    pub size: Decimal,
+    /// Fee rate in bps.
+    #[serde(default)]
+    pub fee_rate_bps: Option<String>,
+    /// Side of the trade.
+    pub side: Side,
+    /// Timestamp (string ms in API).
+    #[serde(deserialize_with = "deserialize_timestamp")]
+    pub timestamp: i64,
+    /// Transaction hash.
+    #[serde(default)]
+    pub transaction_hash: Option<String>,
+}
+
+/// Price change message from WebSocket (event_type: "price_change").
+/// Contains best_bid/best_ask per asset; we use it to update book cache when full "book" updates are rare.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsPriceChange {
+    /// Market (condition) ID.
+    pub market: String,
+    /// Per-asset price and best bid/ask.
+    #[serde(rename = "price_changes")]
+    pub price_changes: Vec<WsPriceChangeItem>,
+    /// Timestamp (string ms in API).
+    #[serde(deserialize_with = "deserialize_timestamp")]
+    pub timestamp: i64,
+}
+
 /// User order update from WebSocket.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsOrderUpdate {
@@ -266,6 +327,32 @@ pub enum WsMessage {
     },
     /// Heartbeat/ping.
     Heartbeat,
+    /// Price change (best bid/ask snapshot per asset); Polymarket sends this frequently.
+    #[serde(rename = "price_change")]
+    PriceChange(WsPriceChange),
+    /// Last trade price (single trade); parse and ignore to avoid disconnect.
+    #[serde(rename = "last_trade_price")]
+    LastTradePrice(WsLastTradePrice),
+    /// Market resolved (behind custom_feature_enabled on CLOB). Use to skip trading resolved markets.
+    #[serde(rename = "market_resolved")]
+    MarketResolved(WsMarketResolved),
+}
+
+/// Market resolved message from WebSocket (event_type: "market_resolved").
+/// Emitted when a market is resolved; both outcome tokens are then untradeable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsMarketResolved {
+    /// Condition ID of the market.
+    pub market: String,
+    /// Asset (token) IDs for both outcomes; all are resolved.
+    #[serde(rename = "assets_ids")]
+    pub assets_ids: Vec<String>,
+    /// Winning asset ID (optional in API).
+    #[serde(default)]
+    pub winning_asset_id: Option<String>,
+    /// Winning outcome label (e.g. "Yes").
+    #[serde(default)]
+    pub winning_outcome: Option<String>,
 }
 
 /// Outgoing WebSocket message types.

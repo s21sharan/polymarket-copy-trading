@@ -8,6 +8,7 @@ mod config;
 mod error;
 mod fill_emitter;
 mod handler;
+mod resolved;
 mod ws_client;
 
 use clob::{ClobWsClient, WsConfig};
@@ -15,10 +16,12 @@ use futures::StreamExt;
 use redis::aio::MultiplexedConnection;
 use redis::Client as RedisClient;
 use sqlx::PgPool;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::signal;
+use tokio::sync::mpsc;
 use tokio::time::{sleep, Instant};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use tracing_subscriber;
 
 use crate::book_cache::BookCache;
@@ -73,10 +76,75 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|e| format!("Failed to connect to Redis for fill emitter: {}", e))?;
 
+    let redis_resolved = redis_client
+        .get_multiplexed_async_connection()
+        .await
+        .map_err(|e| format!("Failed to connect to Redis for resolved tokens: {}", e))?;
+
     let book_cache = BookCache::new(redis_book);
     let db_clone = db.clone();
     let fill_emitter = FillEmitter::new(redis_fill, db);
-    let handler = MessageHandler::new(book_cache, fill_emitter);
+    let handler = MessageHandler::new(
+        book_cache,
+        fill_emitter,
+        Arc::new(tokio::sync::Mutex::new(redis_resolved)),
+    );
+
+    /// Stream to which portfolio_engine pushes token_ids when it publishes a plan (books on demand).
+    const SUBSCRIBE_TOKENS_STREAM: &str = "clob_ws.subscribe_tokens";
+    let (tx_subscribe, mut rx_subscribe) = mpsc::unbounded_channel::<Vec<String>>();
+    let redis_sub = redis_client.clone();
+    tokio::spawn(async move {
+        let mut conn = match redis_sub.get_multiplexed_async_connection().await {
+            Ok(c) => c,
+            Err(e) => {
+                error!("Subscribe-tokens task: Redis connection failed: {}", e);
+                return;
+            }
+        };
+        loop {
+            // XREAD BLOCK 1000 STREAMS clob_ws.subscribe_tokens $
+            // Response: [(stream_name, [(id, [(field, value), ...])])]; value is String.
+            let result: Result<Vec<(String, Vec<(String, Vec<(String, String)>)>)>, _> =
+                redis::cmd("XREAD")
+                    .arg("BLOCK")
+                    .arg(1000)
+                    .arg("STREAMS")
+                    .arg(SUBSCRIBE_TOKENS_STREAM)
+                    .arg("$")
+                    .query_async(&mut conn)
+                    .await;
+            match result {
+                Ok(streams) => {
+                    for (_stream_name, entries) in streams {
+                        for (_id, fields) in entries {
+                            for (key, value) in fields {
+                                if key == "token_ids" {
+                                    match serde_json::from_str::<Vec<String>>(value.as_str()) {
+                                        Ok(ids) if !ids.is_empty() => {
+                                            if tx_subscribe.send(ids).is_err() {
+                                                return;
+                                            }
+                                        }
+                                        Ok(_) => {}
+                                        Err(e) => {
+                                            warn!("Subscribe-tokens: invalid token_ids JSON: {}", e);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    if e.to_string().contains("timeout") || e.to_string().contains("Timeout") {
+                        continue;
+                    }
+                    warn!("Subscribe-tokens XREAD error: {}", e);
+                }
+            }
+        }
+    });
 
     // Main service loop with reconnection
     let mut reconnect_attempts = 0u32;
@@ -118,8 +186,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
 
-                // Refresh subscription list periodically so we pick up new leader tokens after connect
-                let mut refresh_interval = tokio::time::interval(Duration::from_secs(60));
+                // Refresh subscription list occasionally (e.g. after restart); primary subscription is on-demand via stream
+                let refresh_secs = 60u64;
+                let mut refresh_interval = tokio::time::interval(Duration::from_secs(refresh_secs));
                 refresh_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 refresh_interval.tick().await; // fire immediately is a "just connected" tick, skip it
 
@@ -146,7 +215,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             return Ok(());
                         }
 
-                        // Periodically refresh token list and re-subscribe if needed
+                        // On-demand: subscribe to tokens when portfolio_engine pushes a plan (books ready for 1.5s p95)
+                        Some(token_ids) = rx_subscribe.recv() => {
+                            let old_set: std::collections::HashSet<_> = subscribed_tokens.iter().cloned().collect();
+                            let new_ids: Vec<String> = token_ids
+                                .into_iter()
+                                .filter(|id| !id.is_empty() && !old_set.contains(id))
+                                .collect();
+                            if !new_ids.is_empty() {
+                                const BATCH: usize = 25;
+                                let mut ok = true;
+                                for chunk in new_ids.chunks(BATCH) {
+                                    if let Err(e) = client.subscribe_market(chunk.to_vec()).await {
+                                        error!("On-demand subscribe market failed: {}", e);
+                                        ok = false;
+                                        break;
+                                    }
+                                }
+                                if ok {
+                                    for chunk in new_ids.chunks(BATCH) {
+                                        let _ = client.subscribe_user(chunk.to_vec()).await;
+                                    }
+                                    subscribed_tokens.extend(new_ids.iter().cloned());
+                                    subscribed_tokens.sort();
+                                    subscribed_tokens.dedup();
+                                    info!(
+                                        added = new_ids.len(),
+                                        total = subscribed_tokens.len(),
+                                        "Subscribed to tokens on demand (plan stream)"
+                                    );
+                                }
+                            }
+                        }
+
+                        // Periodically refresh token list and re-subscribe if needed (e.g. after restart)
                         _ = refresh_interval.tick() => {
                             match get_active_tokens(&db_clone).await {
                                 Ok(new_tokens) if !new_tokens.is_empty() => {
@@ -154,7 +256,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     let old_set: std::collections::HashSet<_> = subscribed_tokens.iter().cloned().collect();
                                     if new_set != old_set {
                                         info!("Refreshing subscription: {} tokens (was {})", new_tokens.len(), subscribed_tokens.len());
-                                        // Polymarket may limit assets per message; subscribe in batches of 25
                                         const BATCH: usize = 25;
                                         let mut ok = true;
                                         for chunk in new_tokens.chunks(BATCH) {
@@ -242,6 +343,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// Includes:
 /// - Tokens from leader deltas (leaders we copy in active relationships)
+/// - Tokens from rebalance_plan targets (so books are ready when execution_engine consumes plans)
 /// - Tokens in follower positions (balance > 0) for active relationships
 /// - Tokens in open orders (ACCEPTED / PARTIALLY_FILLED) for active relationships
 async fn get_active_tokens(db: &PgPool) -> Result<Vec<String>, sqlx::Error> {
@@ -252,6 +354,11 @@ async fn get_active_tokens(db: &PgPool) -> Result<Vec<String>, sqlx::Error> {
           FROM leader_deltas ld
           INNER JOIN copy_relationships cr ON cr.leader_id = ld.leader_id AND cr.status = 'ACTIVE'
           CROSS JOIN LATERAL jsonb_array_elements(ld.payload->'deltas') AS elem
+          UNION
+          SELECT (t->>'token_id')::text AS token_id
+          FROM rebalance_plans rp
+          CROSS JOIN LATERAL jsonb_array_elements(rp.payload->'targets') AS t
+          WHERE rp.payload ? 'targets'
           UNION
           SELECT DISTINCT p.token_id
           FROM positions p
@@ -265,7 +372,7 @@ async fn get_active_tokens(db: &PgPool) -> Result<Vec<String>, sqlx::Error> {
           WHERE cr.status = 'ACTIVE'
             AND o.status IN ('ACCEPTED', 'PARTIALLY_FILLED')
         ) sub
-        WHERE token_id IS NOT NULL AND token_id != ''
+        WHERE token_id IS NOT NULL AND trim(token_id) != ''
         "#
     )
     .fetch_all(db)

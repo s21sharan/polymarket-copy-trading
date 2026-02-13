@@ -39,6 +39,7 @@ impl DatabasePositionSource {
             JOIN wallets w ON w.id = cr.follower_wallet_id
             JOIN leaders l ON l.id = cr.leader_id
             WHERE cr.status = 'ACTIVE'
+              AND w.is_mock = false
             "#,
         )
         .fetch_all(&self.pool)

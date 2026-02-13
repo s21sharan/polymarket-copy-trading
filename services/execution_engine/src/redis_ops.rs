@@ -12,6 +12,9 @@ pub const REBALANCE_PLAN_STREAM: &str = "portfolio.rebalance_plan.v1";
 /// Redis stream for order intents (produced).
 pub const ORDER_INTENT_STREAM: &str = "execution.order_intent.v1";
 
+/// Redis set of token IDs in resolved markets (written by clob_ws from WS market_resolved).
+pub const RESOLVED_TOKEN_IDS_KEY: &str = "resolved_token_ids";
+
 /// Consumer group name for this service.
 pub const CONSUMER_GROUP: &str = "execution_engine_cg";
 
@@ -64,6 +67,19 @@ pub async fn ensure_consumer_group(
     }
 
     Ok(())
+}
+
+/// Returns true if the token belongs to a resolved market (from CLOB WS market_resolved).
+pub async fn is_token_resolved(
+    conn: &mut redis::aio::MultiplexedConnection,
+    token_id: &str,
+) -> Result<bool> {
+    let b: bool = redis::cmd("SISMEMBER")
+        .arg(RESOLVED_TOKEN_IDS_KEY)
+        .arg(token_id)
+        .query_async(conn)
+        .await?;
+    Ok(b)
 }
 
 /// Read rebalance plans from the stream using XREADGROUP.
@@ -160,6 +176,68 @@ pub async fn read_rebalance_plans(
     }
 
     Ok(messages)
+}
+
+/// Write book cache to Redis so clob_ws and future reads see it.
+pub async fn set_book_cache(
+    conn: &mut redis::aio::MultiplexedConnection,
+    token_id: &str,
+    book: &BookCache,
+) -> Result<()> {
+    use redis::AsyncCommands;
+    let cache_key = format!("book:{}", token_id);
+    let _: () = conn
+        .hset(
+            &cache_key,
+            "best_bid_price",
+            book.best_bid_price.as_ref().map(ToString::to_string).unwrap_or_default(),
+        )
+        .await?;
+    let _: () = conn
+        .hset(
+            &cache_key,
+            "best_bid_size",
+            book.best_bid_size.as_ref().map(ToString::to_string).unwrap_or_default(),
+        )
+        .await?;
+    let _: () = conn
+        .hset(
+            &cache_key,
+            "best_ask_price",
+            book.best_ask_price.as_ref().map(ToString::to_string).unwrap_or_default(),
+        )
+        .await?;
+    let _: () = conn
+        .hset(
+            &cache_key,
+            "best_ask_size",
+            book.best_ask_size.as_ref().map(ToString::to_string).unwrap_or_default(),
+        )
+        .await?;
+    let _: () = conn
+        .hset(&cache_key, "timestamp_ms", book.timestamp_ms.to_string())
+        .await?;
+    Ok(())
+}
+
+/// Convert CLOB BookSnapshot to our BookCache (best bid/ask only).
+/// Uses best_bid/best_ask from snapshot; if not sorted, takes best by price.
+pub fn book_snapshot_to_cache(snapshot: clob::BookSnapshot) -> BookCache {
+    let best_bid = snapshot
+        .bids
+        .iter()
+        .max_by(|a, b| a.price.cmp(&b.price));
+    let best_ask = snapshot
+        .asks
+        .iter()
+        .min_by(|a, b| a.price.cmp(&b.price));
+    BookCache {
+        best_bid_price: best_bid.map(|l| l.price),
+        best_bid_size: best_bid.map(|l| l.size),
+        best_ask_price: best_ask.map(|l| l.price),
+        best_ask_size: best_ask.map(|l| l.size),
+        timestamp_ms: snapshot.timestamp_ms,
+    }
 }
 
 /// Get book cache from Redis for a token.

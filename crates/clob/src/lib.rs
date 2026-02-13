@@ -91,8 +91,8 @@ pub use mock::{BookBuilder, MockClobClient, MockClobWsClient, OrderBuilder};
 pub use types::{
     BookLevel, BookSnapshot, FillEventV1, OrderInfo, OrderIntentV1, OrderStatus,
     OrderSubmitResultV1, OrderType, Side, SignedOrderV1, WsBookLevel, WsBookUpdate, WsChannel,
-    WsConnectionState, WsInitialMarketRequest, WsMessage, WsOrderUpdate, WsOutgoingMessage, WsSubscribeRequest,
-    WsTradeEvent, WsUnsubscribeRequest,
+    WsConnectionState, WsInitialMarketRequest, WsMarketResolved, WsMessage, WsOrderUpdate,
+    WsOutgoingMessage, WsSubscribeRequest, WsTradeEvent, WsUnsubscribeRequest,
 };
 pub use utils::{
     calculate_limit_price, calculate_liquidity_within_slippage, calculate_notional,

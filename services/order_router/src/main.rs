@@ -56,6 +56,7 @@ async fn run_order_intent_consumer(
                 clob_client.as_ref(),
                 message.clone(),
                 &config.magic_signer_service_url,
+                &config.redis_url,
             )
             .await
             {

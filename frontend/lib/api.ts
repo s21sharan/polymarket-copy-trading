@@ -1,5 +1,8 @@
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:30001';
 
+/** Base URL for admin/mock endpoints. Set NEXT_PUBLIC_MOCK_API_URL when using the mock stack (e.g. http://localhost:3002). */
+const MOCK_API_BASE_URL = process.env.NEXT_PUBLIC_MOCK_API_URL || API_BASE_URL;
+
 export interface SessionKeyPolicy {
   max_per_market_usdc: number;
   max_total_exposure_usdc: number;
@@ -88,6 +91,45 @@ async function apiRequest<T>(
       console.error(`API Error (${response.status}): Failed to parse error response:`, e, "Raw text:", rawText.substring(0, 200));
     }
     const errorMessage = error.error || error.message || rawText || response.statusText;
+    throw new Error(errorMessage || `API error: ${response.status}`);
+  }
+
+  return response.json();
+}
+
+/** Same as apiRequest but uses MOCK_API_BASE_URL (for admin/mock stack). */
+async function mockApiRequest<T>(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const response = await fetch(`${MOCK_API_BASE_URL}${endpoint}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+  if (!response.ok) {
+    let error: any;
+    let rawText = '';
+    try {
+      rawText = await response.text();
+      if (rawText.includes('<!DOCTYPE html>') || rawText.includes('<html') || (response.status === 404 && rawText.includes('404'))) {
+        throw new Error(
+          `Mock API is not running on ${MOCK_API_BASE_URL}. Set NEXT_PUBLIC_MOCK_API_URL=http://localhost:3002 when using the mock stack.`
+        );
+      }
+      if (rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
+        error = JSON.parse(rawText);
+      } else {
+        error = { error: rawText || response.statusText };
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.includes('Mock API is not running')) throw e;
+      error = { error: rawText || response.statusText };
+    }
+    const errorMessage = error?.error ?? error?.message ?? rawText ?? response.statusText;
     throw new Error(errorMessage || `API error: ${response.status}`);
   }
 
@@ -306,4 +348,187 @@ export async function withdrawSessionKeyFunds(data: {
       }),
     }
   );
+}
+
+// ============================================================================
+// Admin Mock Trading API
+// ============================================================================
+
+export interface MockAccountSummary {
+  wallet_id: string;
+  user_id: string;
+  wallet_address: string;
+  display_name: string | null;
+  usdc_balance: string;
+  initial_balance: string;
+  position_count: number;
+  relationship_count: number;
+  created_at: string;
+}
+
+export interface MockPosition {
+  token_id: string;
+  market_id: string | null;
+  outcome: string | null;
+  balance: string;
+}
+
+export interface MockRelationship {
+  id: string;
+  leader_id: string;
+  leader_display_name: string | null;
+  leader_proxy_addr: string;
+  status: string;
+  allocation_usdc: string;
+  session_key_id: string | null;
+}
+
+export interface MockAccountDetail {
+  wallet_id: string;
+  user_id: string;
+  wallet_address: string;
+  display_name: string | null;
+  usdc_balance: string;
+  initial_balance: string;
+  created_at: string;
+  positions: MockPosition[];
+  relationships: MockRelationship[];
+}
+
+export interface MockFillInfo {
+  exchange_order_id: string;
+  token_id: string;
+  side: string;
+  filled_size: string;
+  avg_price: string;
+  fee_paid: string;
+  fill_time: string;
+}
+
+export interface MockPerformance {
+  wallet_id: string;
+  usdc_balance: string;
+  initial_balance: string;
+  pnl: string;
+  total_orders: number;
+  filled_orders: number;
+  total_fills: number;
+  recent_fills: MockFillInfo[];
+}
+
+export interface SimulationConfig {
+  base_slippage_bps: number;
+  impact_per_1000_usdc_bps: number;
+  liquidity_depth_usdc: string;
+  min_fill_delay_ms: number;
+  max_fill_delay_ms: number;
+  min_chunks: number;
+  max_chunks: number;
+  fee_rate_bps: number;
+}
+
+/** Create a mock trading account. (Uses mock API when NEXT_PUBLIC_MOCK_API_URL is set.) */
+export async function createMockAccount(data: {
+  display_name?: string;
+  initial_usdc: number;
+}): Promise<MockAccountSummary> {
+  return mockApiRequest<MockAccountSummary>('/admin/mock-accounts', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+/** List all mock trading accounts. */
+export async function listMockAccounts(): Promise<MockAccountSummary[]> {
+  return mockApiRequest<MockAccountSummary[]>('/admin/mock-accounts');
+}
+
+/** Get detailed info for a mock account. */
+export async function getMockAccount(walletId: string): Promise<MockAccountDetail> {
+  return mockApiRequest<MockAccountDetail>(`/admin/mock-accounts/${walletId}`);
+}
+
+/** Set mock USDC balance. */
+export async function updateMockBalance(walletId: string, usdcBalance: number): Promise<{ wallet_id: string; usdc_balance: string }> {
+  return mockApiRequest<{ wallet_id: string; usdc_balance: string }>(
+    `/admin/mock-accounts/${walletId}/balance`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ usdc_balance: usdcBalance }),
+    }
+  );
+}
+
+/** Delete a mock account. */
+export async function deleteMockAccount(walletId: string): Promise<{ deleted: boolean }> {
+  return mockApiRequest<{ deleted: boolean }>(`/admin/mock-accounts/${walletId}`, {
+    method: 'DELETE',
+  });
+}
+
+/** Create a session key for a mock account. */
+export async function createMockSessionKey(walletId: string, params?: {
+  max_per_market_usdc?: number;
+  max_total_exposure_usdc?: number;
+  max_daily_loss_usdc?: number;
+  expiry_days?: number;
+}): Promise<{ session_key_id: string; public_key: string; policy_hash: string }> {
+  return mockApiRequest(`/admin/mock-accounts/${walletId}/session-key`, {
+    method: 'POST',
+    body: JSON.stringify(params || {}),
+  });
+}
+
+/** Create a copy relationship for a mock account (auto-activates). */
+export async function createMockRelationship(walletId: string, data: {
+  leader_id: string;
+  allocation_usdc: number;
+  leader_reference_usdc?: number;
+  max_per_market_usdc?: number;
+  max_total_exposure_usdc?: number;
+  max_daily_loss_usdc?: number;
+}): Promise<{ relationship_id: string; status: string }> {
+  return mockApiRequest(`/admin/mock-accounts/${walletId}/relationship`, {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+/** Delete a copy relationship via the mock API (use on admin/mock pages so request goes to 3002). */
+export async function deleteRelationshipViaMockApi(
+  relationshipId: string,
+  followerWallet: string
+): Promise<void> {
+  const params = new URLSearchParams({ follower_wallet: followerWallet });
+  return mockApiRequest<void>(`/copy/${relationshipId}?${params.toString()}`, {
+    method: 'DELETE',
+  });
+}
+
+/** Get mock simulation config. */
+export async function getMockConfig(): Promise<SimulationConfig> {
+  return mockApiRequest<SimulationConfig>('/admin/mock-config');
+}
+
+/** Update mock simulation config. */
+export async function updateMockConfig(config: SimulationConfig): Promise<SimulationConfig> {
+  return mockApiRequest<SimulationConfig>('/admin/mock-config', {
+    method: 'PUT',
+    body: JSON.stringify(config),
+  });
+}
+
+/** Get mock account performance data. */
+export async function getMockPerformance(walletId: string): Promise<MockPerformance> {
+  return mockApiRequest<MockPerformance>(`/admin/mock-accounts/${walletId}/performance`);
+}
+
+/** Get leaders from the mock API (use on admin/mock page when mock stack is running). */
+export async function getLeadersFromMockApi(): Promise<Leader[]> {
+  return mockApiRequest<Leader[]>('/leaders');
+}
+
+/** Get all leaders via admin endpoint (includes inactive). Use for mock admin dropdown so list is populated from DB. */
+export async function getAdminLeaders(): Promise<Leader[]> {
+  return mockApiRequest<Leader[]>('/admin/leaders');
 }

@@ -16,6 +16,9 @@ pub const DEFAULT_CATCHUP_LOOKBACK: u64 = 1000;
 /// Default batch size for catch-up queries.
 pub const DEFAULT_CATCHUP_BATCH_SIZE: u64 = 100;
 
+/// Default maximum block gap to attempt catch-up; larger gaps skip to current block.
+pub const DEFAULT_MAX_CATCHUP_BLOCKS: u64 = 5_000;
+
 /// Default Polymarket API base URL.
 pub const DEFAULT_POLYMARKET_API_URL: &str = "https://clob.polymarket.com";
 
@@ -43,6 +46,9 @@ pub struct Config {
     /// Maximum number of blocks per catch-up query batch.
     pub catchup_batch_size: u64,
 
+    /// Maximum block gap to attempt catch-up; if gap exceeds this, cursor is advanced to current.
+    pub max_catchup_blocks: u64,
+
     /// Polymarket API base URL.
     pub polymarket_api_url: String,
 }
@@ -60,6 +66,7 @@ impl Config {
     /// - `POLYMARKET_CTF_ADDRESS`: CTF contract address (default: mainnet)
     /// - `CATCHUP_BLOCK_LOOKBACK`: Blocks to look back on startup (default: 1000)
     /// - `CATCHUP_BATCH_SIZE`: Batch size for catch-up queries (default: 100)
+    /// - `CATCHUP_MAX_BLOCKS`: Max gap to replay; larger gaps skip to current (default: 5000)
     /// - `POLYMARKET_API_URL`: Polymarket API base URL
     pub fn from_env() -> Result<Self> {
         let polygon_ws_url = env::var("POLYGON_WS_URL")
@@ -92,6 +99,11 @@ impl Config {
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_CATCHUP_BATCH_SIZE);
 
+        let max_catchup_blocks = env::var("CATCHUP_MAX_BLOCKS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_MAX_CATCHUP_BLOCKS);
+
         let polymarket_api_url = env::var("POLYMARKET_API_URL")
             .unwrap_or_else(|_| DEFAULT_POLYMARKET_API_URL.to_string());
 
@@ -103,6 +115,7 @@ impl Config {
             redis_url,
             catchup_block_lookback,
             catchup_batch_size,
+            max_catchup_blocks,
             polymarket_api_url,
         })
     }

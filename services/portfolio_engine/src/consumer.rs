@@ -1,5 +1,6 @@
 //! Main consumer loop for the Portfolio Engine.
 
+use rust_decimal_macros::dec;
 use sqlx::PgPool;
 use std::sync::Arc;
 use tokio::sync::broadcast;
@@ -195,13 +196,14 @@ async fn process_delta(
             "Loaded follower positions"
         );
 
-        // Compute rebalance plan
+        // Compute rebalance plan. Min trade size is in USDC; convert to shares using typical mid.
+        let min_trade_size_shares = config.min_trade_size_usdc / dec!(0.5);
         let plan = match compute_rebalance_plan(
             relationship,
             delta,
             &leader_positions,
             &follower_positions,
-            config.min_trade_size_usdc,
+            min_trade_size_shares,
         ) {
             Ok(Some(plan)) => plan,
             Ok(None) => {

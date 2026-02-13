@@ -456,6 +456,74 @@ pub async fn update_position(
     Ok(())
 }
 
+/// Check if a relationship's follower wallet is a mock account.
+pub async fn is_mock_relationship(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<bool> {
+    let row = sqlx::query(
+        r#"
+        SELECT w.is_mock
+        FROM copy_relationships cr
+        JOIN wallets w ON w.id = cr.follower_wallet_id
+        WHERE cr.id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    let Some(row) = row else {
+        return Err(OrderRouterError::MissingField(
+            format!("Relationship {} not found", relationship_id),
+        ));
+    };
+
+    Ok(row.get("is_mock"))
+}
+
+/// Check if a wallet is mock by looking up from a relationship.
+pub async fn is_mock_wallet_by_relationship(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<bool> {
+    is_mock_relationship(pool, relationship_id).await
+}
+
+/// Update the mock USDC balance for a relationship's follower wallet.
+/// `usdc_delta` is positive for gains (sell fills) and negative for costs (buy fills).
+pub async fn update_mock_balance(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    usdc_delta: Decimal,
+) -> Result<()> {
+    let rows_affected = sqlx::query(
+        r#"
+        UPDATE mock_balances
+        SET usdc_balance = usdc_balance + $1,
+            updated_at = NOW()
+        WHERE wallet_id = (
+            SELECT follower_wallet_id FROM copy_relationships WHERE id = $2
+        )
+        "#,
+    )
+    .bind(usdc_delta)
+    .bind(relationship_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+
+    if rows_affected == 0 {
+        tracing::warn!(
+            relationship_id = %relationship_id,
+            usdc_delta = %usdc_delta,
+            "No mock_balances row found for relationship"
+        );
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

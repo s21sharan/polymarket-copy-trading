@@ -17,6 +17,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 dotenv = { workspace = true }
 rust_decimal = { workspace = true }
+rust_decimal_macros = "1.33"
 
 # Internal crates
 contracts = { path = "../../crates/contracts" }
