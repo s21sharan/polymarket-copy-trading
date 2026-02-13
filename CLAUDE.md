@@ -232,3 +232,52 @@ Added Leader tab to frontend for viewing leader transactions; fixed PgBouncer is
 - Frontend env updated: NEXT_PUBLIC_API_URL=http://localhost:3000, frontend on port 3002
 - LeaderTransactions uses React Query with 30s auto-refresh for real-time updates
 - All services now have PgBouncer-compatible DB connections for Supabase
+
+## 2026-02-08 – Compact Session
+
+### #CurrentFocus
+Frontend dashboard overhaul, test order endpoint, and order processing improvements.
+
+### #SessionChanges
+- **Frontend Dashboard Redesign:**
+  - New dashboard layout with sidebar navigation (`/dashboard/discover`, `/dashboard/settings`, `/dashboard/trade`)
+  - Enhanced OnboardingWizard with Fund Wallet step (USDC balance display, QR code for deposit, clipboard copy)
+  - Added DepositModal component with MoonPay integration (`/api/deposit/moonpay-url`)
+  - New shadcn/ui components: badge, button, card, dialog, input, label, select, separator, skeleton, tabs
+  - RelationshipsList component for managing copy relationships
+  - PortfolioHero component for dashboard overview
+
+- **Test Order Endpoint (bypasses leader flow):**
+  - Added `POST /test/order` to API for testing order_router without leader trades
+  - Request: `{ relationship_id, token_id, side, size, price }`
+  - Publishes OrderIntentV1 directly to Redis `execution.order_intent.v1` stream
+  - Added DB helpers: `ensure_market_exists()`, `ensure_market_token_exists()`, `insert_synthetic_rebalance_plan()`
+
+- **Order Processing Improvements:**
+  - Enhanced execution_engine logging: "Plan processed" with `targets_with_book`, `missing_book`, `risk_rejected`, `intents_published`
+  - Order router improvements for CLOB submission
+  - clob_ws subscription handling improvements
+
+- **Documentation:**
+  - Added `docs/TEST_TRADE_FLOW.md` – step-by-step copy trading setup guide
+  - Added `docs/TRADES_NOT_GOING_THROUGH.md` – troubleshooting checklist for blocked trades
+  - Added `docs/EXECUTION_ENGINE_BOOK_CACHE.md` – book cache architecture
+
+- **Config/Ports:**
+  - API port changed to 30001 (`NEXT_PUBLIC_API_URL=http://localhost:30001`)
+  - Frontend remains on port 3002
+
+### #NextSteps
+- Complete E2E testing with test order endpoint
+- Verify order_router signs and submits orders correctly to Polymarket CLOB
+- Monitor book cache population in execution_engine
+
+### #BugsAndTheories
+- `targets_with_book=0` ⇒ clob_ws subscription may not have sent book updates yet; wait after "Re-subscribed to N tokens"
+- `risk_rejected` high ⇒ relationship not ACTIVE or session key expired/revoked
+- Order intents published but not processed ⇒ check order_router consumer group / Redis stream
+
+### #Background
+- Test order flow: API → Redis `execution.order_intent.v1` → order_router → CLOB
+- Normal flow: chain_watcher → portfolio_engine → execution_engine → order_router → CLOB
+- Frontend onboarding: Create session key → Authorize on-chain → Create relationship → Activate

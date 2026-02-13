@@ -62,12 +62,12 @@ export default function DashboardLayout({
     <div className="bg-[#0a0a0a] flex flex-col h-fit">
       {/* Minimal top bar */}
       <header className="sticky top-0 z-50 flex items-center justify-between h-14 px-4 border-b border-[#262626] bg-[#0a0a0a]/95 backdrop-blur shrink-0">
-        <span className="text-[#fafafa] font-semibold text-lg tracking-tight">Copy</span>
+        <span className="font-display text-[#fafafa] font-semibold text-lg tracking-tight">Copy</span>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setIsDepositModalOpen(true)}
-            className="h-9 px-4 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors"
+            className="h-9 px-4 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors"
           >
             Deposit
           </button>
@@ -96,7 +96,7 @@ export default function DashboardLayout({
               href={tab.href}
               className={cn(
                 "flex-1 flex flex-col items-center justify-center gap-1 py-3 text-xs font-medium transition-colors min-w-0",
-                isActive ? "text-[#22c55e]" : "text-[#737373] hover:text-[#a3a3a3]"
+                isActive ? "text-[#C8956C]" : "text-[#737373] hover:text-[#a3a3a3]"
               )}
             >
               <Icon className="size-5 shrink-0" strokeWidth={isActive ? 2.5 : 2} />

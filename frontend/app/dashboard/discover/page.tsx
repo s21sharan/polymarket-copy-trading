@@ -61,7 +61,7 @@ export default function DiscoverPage() {
                 </p>
               </div>
               {leader.is_active && (
-                <span className="shrink-0 text-[#22c55e] text-xs font-semibold">Active</span>
+                <span className="shrink-0 text-[#C8956C] text-xs font-semibold">Active</span>
               )}
             </div>
           ))}

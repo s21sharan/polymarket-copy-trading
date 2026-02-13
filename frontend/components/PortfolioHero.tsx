@@ -48,7 +48,7 @@ export default function PortfolioHero({ relationshipId }: PortfolioHeroProps) {
       {portfolio && (
         <p className="text-[#a3a3a3] text-sm mt-3">
           Copy trading ·{" "}
-          <span className={portfolio.active ? "text-[#22c55e] font-medium" : "text-[#a3a3a3]"}>
+          <span className={portfolio.active ? "text-[#C8956C] font-medium" : "text-[#a3a3a3]"}>
             {portfolio.active ? "Active" : "Paused"}
           </span>
         </p>

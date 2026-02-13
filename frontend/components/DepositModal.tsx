@@ -126,7 +126,7 @@ export default function DepositModal({ isOpen, onClose }: DepositModalProps) {
             type="button"
             onClick={copyAddress}
             disabled={!safeAddress}
-            className="w-full py-2 border-t border-[#262626] text-[#22c55e] font-medium text-xs hover:bg-[#141414] transition-colors disabled:opacity-50 disabled:pointer-events-none"
+            className="w-full py-2 border-t border-[#262626] text-[#C8956C] font-medium text-xs hover:bg-[#141414] transition-colors disabled:opacity-50 disabled:pointer-events-none"
           >
             {copied ? "Copied" : "Copy address"}
           </button>
@@ -137,7 +137,7 @@ export default function DepositModal({ isOpen, onClose }: DepositModalProps) {
             type="button"
             onClick={payWithCard}
             disabled={!safeAddress || cardLoading}
-            className="h-10 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none"
+            className="h-10 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors disabled:opacity-50 disabled:pointer-events-none"
           >
             {cardLoading ? "…" : "Buy with card"}
           </button>

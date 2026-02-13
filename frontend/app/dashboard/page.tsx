@@ -72,7 +72,7 @@ export default function DashboardOverviewPage() {
           <button
             type="button"
             onClick={() => router.push("/dashboard/trade")}
-            className="h-12 px-6 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors"
+            className="h-12 px-6 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors"
           >
             Set up in Trade
           </button>

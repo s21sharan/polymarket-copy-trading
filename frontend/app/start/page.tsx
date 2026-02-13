@@ -21,12 +21,12 @@ export default function StartPage() {
       setStatusMessage("Restoring session...");
       return;
     }
-    
+
     // If no wallet address yet, wait
     if (!safeAddress || !eoaAddress) {
       return;
     }
-    
+
     // Prevent multiple checks
     if (isCheckingAccount) {
       return;
@@ -35,10 +35,10 @@ export default function StartPage() {
     const checkAccount = async () => {
       setIsCheckingAccount(true);
       setStatusMessage("Checking your account...");
-      
+
       // Add a small delay to ensure wallet state is fully set
       await new Promise(resolve => setTimeout(resolve, 300));
-      
+
       try {
         const result = await checkWalletExists(safeAddress);
         if (result.exists) {
@@ -89,10 +89,10 @@ export default function StartPage() {
   };
 
   return (
-    <main className="min-h-screen bg-[#0a0a0a] flex flex-col justify-center items-center px-4 py-24">
+    <main className="min-h-screen bg-[#0a0a0a] dot-pattern flex flex-col justify-center items-center px-4 py-24">
       <div className="max-w-md w-full space-y-8">
         <div className="text-center space-y-4">
-          <h1 className="text-[#fafafa] text-4xl font-semibold tracking-tight sm:text-5xl">
+          <h1 className="font-display text-[#fafafa] text-4xl font-semibold tracking-tight sm:text-5xl">
             Welcome back
           </h1>
           <p className="text-[#a3a3a3] text-lg">
@@ -100,78 +100,80 @@ export default function StartPage() {
           </p>
         </div>
 
-        {!magicAvailable && (
-          <div className="p-4 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
-            Magic Link is not configured. Please set NEXT_PUBLIC_MAGIC_API_KEY in your .env.local file.
-          </div>
-        )}
-
-        {error && (
-          <div className="p-4 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
-            {error}
-          </div>
-        )}
-
-        {statusMessage && !error && (
-          <div className="p-4 rounded-lg bg-blue-500/10 border border-blue-500/20 text-blue-400 text-sm">
-            <div className="flex items-center gap-2">
-              {isLoading && (
-                <div className="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
-              )}
-              <span>{statusMessage}</span>
+        <div className="bg-[#141414] border border-[#262626] rounded-2xl p-8 space-y-6">
+          {!magicAvailable && (
+            <div className="p-4 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+              Magic Link is not configured. Please set NEXT_PUBLIC_MAGIC_API_KEY in your .env.local file.
             </div>
-            {statusMessage.includes("Magic Link") && (
-              <div className="mt-2 text-xs text-blue-300/80">
-                Check your email and click the link to continue. This page will update automatically.
-              </div>
-            )}
-            {statusMessage.includes("Checking") && (
-              <div className="mt-2 text-xs text-blue-300/80">
-                Verifying your account...
-              </div>
-            )}
-            {statusMessage.includes("Redirecting") && (
-              <div className="mt-2 text-xs text-blue-300/80">
-                Taking you to your dashboard...
-              </div>
-            )}
-            {statusMessage.includes("Setting up") && (
-              <div className="mt-2 text-xs text-blue-300/80">
-                Preparing your onboarding flow...
-              </div>
-            )}
-            {statusMessage.includes("Restoring session") && (
-              <div className="mt-2 text-xs text-blue-300/80">
-                Please wait while we restore your session...
-              </div>
-            )}
-          </div>
-        )}
+          )}
 
-        <form onSubmit={handleEmailSubmit} className="space-y-4">
-          <div>
-            <label htmlFor="email" className="block text-sm font-medium text-[#a3a3a3] mb-2">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              value={emailInput}
-              onChange={(e) => setEmailInput(e.target.value)}
-              placeholder="you@example.com"
-              required
-              disabled={isLoading || isConnecting || !magicAvailable}
-              className="w-full h-12 px-4 rounded-lg bg-[#171717] border border-[#404040] text-[#fafafa] placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#22c55e] focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={isLoading || isConnecting || !emailInput.trim() || !magicAvailable}
-            className="w-full h-12 px-8 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-base hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isLoading || isConnecting ? "Connecting..." : "Continue"}
-          </button>
-        </form>
+          {error && (
+            <div className="p-4 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+              {error}
+            </div>
+          )}
+
+          {statusMessage && !error && (
+            <div className="p-4 rounded-lg bg-[#C8956C]/10 border border-[#C8956C]/20 text-[#C8956C] text-sm">
+              <div className="flex items-center gap-2">
+                {isLoading && (
+                  <div className="w-4 h-4 border-2 border-[#C8956C] border-t-transparent rounded-full animate-spin" />
+                )}
+                <span>{statusMessage}</span>
+              </div>
+              {statusMessage.includes("Magic Link") && (
+                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                  Check your email and click the link to continue. This page will update automatically.
+                </div>
+              )}
+              {statusMessage.includes("Checking") && (
+                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                  Verifying your account...
+                </div>
+              )}
+              {statusMessage.includes("Redirecting") && (
+                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                  Taking you to your dashboard...
+                </div>
+              )}
+              {statusMessage.includes("Setting up") && (
+                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                  Preparing your onboarding flow...
+                </div>
+              )}
+              {statusMessage.includes("Restoring session") && (
+                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                  Please wait while we restore your session...
+                </div>
+              )}
+            </div>
+          )}
+
+          <form onSubmit={handleEmailSubmit} className="space-y-4">
+            <div>
+              <label htmlFor="email" className="block text-sm font-medium text-[#a3a3a3] mb-2">
+                Email
+              </label>
+              <input
+                id="email"
+                type="email"
+                value={emailInput}
+                onChange={(e) => setEmailInput(e.target.value)}
+                placeholder="you@example.com"
+                required
+                disabled={isLoading || isConnecting || !magicAvailable}
+                className="w-full h-12 px-4 rounded-lg bg-[#171717] border border-[#404040] text-[#fafafa] placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#C8956C] focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={isLoading || isConnecting || !emailInput.trim() || !magicAvailable}
+              className="w-full h-12 px-8 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-base hover:bg-[#D4A97E] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isLoading || isConnecting ? "Connecting..." : "Continue"}
+            </button>
+          </form>
+        </div>
       </div>
     </main>
   );

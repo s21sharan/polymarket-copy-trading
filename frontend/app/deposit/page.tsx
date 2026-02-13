@@ -77,7 +77,7 @@ export default function DepositPage() {
             type="button"
             onClick={payWithCard}
             disabled={loading}
-            className="w-full h-12 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-60 disabled:pointer-events-none"
+            className="w-full h-12 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors disabled:opacity-60 disabled:pointer-events-none"
           >
             {loading ? "Opening…" : "Pay with card"}
           </button>

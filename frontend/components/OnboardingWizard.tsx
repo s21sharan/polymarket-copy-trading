@@ -107,7 +107,7 @@ export default function OnboardingWizard({ skipEmailStep = false }: OnboardingWi
       <div className="wizard-content">
         {state.currentStep === 1 && (
           <div className="wizard-step-content">
-            <h2>Create Your Account</h2>
+            <h2 className="font-display">Create Your Account</h2>
             <p className="muted">Enter your email to get started</p>
             {!magicAvailable && (
               <div className="error" style={{ marginBottom: "16px" }}>
@@ -154,7 +154,7 @@ export default function OnboardingWizard({ skipEmailStep = false }: OnboardingWi
 
         {state.currentStep === 2 && (
           <div className="wizard-step-content">
-            <h2>Setting Up Your Trading Account</h2>
+            <h2 className="font-display">Setting Up Your Trading Account</h2>
             {!eoaAddress || !safeAddress ? (
               <>
                 <p className="muted">Waiting for wallet connection...</p>
@@ -185,7 +185,7 @@ export default function OnboardingWizard({ skipEmailStep = false }: OnboardingWi
 
         {state.currentStep === 3 && (
           <div className="wizard-step-content">
-            <h2>Fund Your Account</h2>
+            <h2 className="font-display">Fund Your Account</h2>
             <p className="muted">Deposit USDC to your Safe wallet to start trading</p>
             
             <div className="fund-wallet-container">

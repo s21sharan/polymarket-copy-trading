@@ -216,7 +216,7 @@ export default function RelationshipSetup({
           type="button"
           onClick={handleCreateRelationship}
           disabled={isCreating || isActivating || !canCreateRelationship}
-          className="h-11 px-5 rounded-full bg-[#22c55e] text-[#0a0a0a] font-semibold text-sm hover:bg-[#1ea34e] transition-colors disabled:opacity-50 disabled:pointer-events-none"
+          className="h-11 px-5 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors disabled:opacity-50 disabled:pointer-events-none"
         >
           {isCreating ? "Creating…" : "Create relationship"}
         </button>

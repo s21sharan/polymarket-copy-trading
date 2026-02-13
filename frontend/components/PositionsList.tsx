@@ -49,7 +49,7 @@ export default function PositionsList() {
                   <span
                     className={
                       position.pnl >= 0
-                        ? "text-[#22c55e] font-semibold text-sm tabular-nums"
+                        ? "text-[#C8956C] font-semibold text-sm tabular-nums"
                         : "text-[#ef4444] font-semibold text-sm tabular-nums"
                     }
                   >
@@ -59,7 +59,7 @@ export default function PositionsList() {
                 <span
                   className={
                     position.side.toLowerCase() === "buy"
-                      ? "text-[#22c55e] text-xs font-medium"
+                      ? "text-[#C8956C] text-xs font-medium"
                       : "text-[#a3a3a3] text-xs font-medium"
                   }
                 >
