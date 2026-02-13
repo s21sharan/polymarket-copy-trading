@@ -176,12 +176,13 @@ pub async fn insert_market_token_if_not_exists(
         Outcome::Other => "OTHER",
     };
 
-    // Use raw query to handle custom enum type
+    // Polymarket outcome tokens use 6 decimals (USDC standard). Explicitly set so
+    // execution_engine exposure (balance_raw / 10^decimals * price) is in USDC.
     sqlx::query(
         r#"
-        INSERT INTO market_tokens (token_id, market_id, outcome)
-        VALUES ($1, $2, $3::outcome_type)
-        ON CONFLICT (token_id) DO NOTHING
+        INSERT INTO market_tokens (token_id, market_id, outcome, decimals)
+        VALUES ($1, $2, $3::outcome_type, 6)
+        ON CONFLICT (token_id) DO UPDATE SET decimals = 6
         "#,
     )
     .bind(token_id)
