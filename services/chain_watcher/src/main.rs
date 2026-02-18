@@ -16,6 +16,38 @@ use chain_watcher::{
     redis_ops, watcher, ChainWatcherError,
 };
 
+/// Try connecting to the primary WS URL, then the fallback if primary fails.
+/// Returns the connected client and which URL was used.
+async fn connect_with_fallback(
+    primary_url: &str,
+    fallback_url: Option<&str>,
+) -> anyhow::Result<(chain::RpcClientType, String)> {
+    tracing::info!(url = %primary_url, "Trying primary RPC");
+    match create_rpc_client(primary_url).await {
+        Ok(client) => match client.get_block_number().await {
+            Ok(_) => return Ok((client, primary_url.to_string())),
+            Err(e) => tracing::warn!(error = %e, "Primary RPC connected but get_block_number failed"),
+        },
+        Err(e) => tracing::warn!(error = %e, "Primary RPC connection failed"),
+    }
+
+    if let Some(fb_url) = fallback_url {
+        tracing::info!(url = %fb_url, "Trying fallback RPC");
+        match create_rpc_client(fb_url).await {
+            Ok(client) => match client.get_block_number().await {
+                Ok(_) => {
+                    tracing::info!(url = %fb_url, "Connected via fallback RPC");
+                    return Ok((client, fb_url.to_string()));
+                }
+                Err(e) => tracing::warn!(error = %e, "Fallback RPC connected but get_block_number failed"),
+            },
+            Err(e) => tracing::warn!(error = %e, "Fallback RPC connection failed"),
+        }
+    }
+
+    Err(anyhow::anyhow!("All RPC endpoints failed"))
+}
+
 /// True if catch-up failed in a way we can recover from by advancing the cursor
 /// and continuing with live watcher only (no historical replay).
 fn is_catchup_recoverable_error(e: &ChainWatcherError) -> bool {
@@ -103,14 +135,43 @@ async fn main() -> anyhow::Result<()> {
         db_pool.clone(),
     ));
 
-    // Create RPC client (WebSocket)
-    tracing::info!(url = %config.polygon_ws_url, "Connecting to Polygon RPC");
+    // Create RPC client (WebSocket) with retry + exponential backoff + fallback
+    let rpc_client;
+    let current_block;
+    {
+        let fallback = config.polygon_ws_fallback_url.as_deref();
+        let max_retries = 10u32;
+        let mut attempt = 0u32;
+        loop {
+            attempt += 1;
+            tracing::info!(attempt, "Connecting to Polygon RPC");
 
-    let rpc_client = create_rpc_client(&config.polygon_ws_url).await?;
-
-    // Get current block number
-    let current_block = rpc_client.get_block_number().await?;
-    tracing::info!(current_block = current_block, "Connected to Polygon RPC");
+            match connect_with_fallback(&config.polygon_ws_url, fallback).await {
+                Ok((client, url)) => {
+                    let block = client.get_block_number().await?;
+                    tracing::info!(current_block = block, url = %url, "Connected to Polygon RPC");
+                    rpc_client = client;
+                    current_block = block;
+                    break;
+                }
+                Err(e) => {
+                    if attempt >= max_retries {
+                        return Err(anyhow::anyhow!(
+                            "Failed to connect to any RPC after {max_retries} attempts: {e}"
+                        ));
+                    }
+                    let delay = std::time::Duration::from_secs(2u64.pow(attempt.min(6)));
+                    tracing::warn!(
+                        error = %e,
+                        attempt,
+                        retry_in_secs = delay.as_secs(),
+                        "All RPC endpoints failed, retrying"
+                    );
+                    tokio::time::sleep(delay).await;
+                }
+            }
+        }
+    }
 
     // Get last processed block from database
     let last_processed_block = db::get_last_processed_block(&db_pool).await?;
@@ -161,7 +222,7 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Setup graceful shutdown
-    let (shutdown_tx, shutdown_rx) = broadcast::channel(1);
+    let (shutdown_tx, _shutdown_rx) = broadcast::channel(1);
 
     // Spawn signal handler
     let shutdown_tx_clone = shutdown_tx.clone();
@@ -173,32 +234,57 @@ async fn main() -> anyhow::Result<()> {
         let _ = shutdown_tx_clone.send(());
     });
 
-    // Run main watcher loop
+    // Run main watcher loop with automatic reconnection
     tracing::info!("Starting main watcher loop");
 
-    let result = watcher::run(
-        &config,
-        db_pool.clone(),
-        &mut redis_conn,
-        &rpc_client,
-        leader_cache.clone(),
-        polymarket_client.clone(),
-        shutdown_rx,
-    )
-    .await;
+    let mut reconnect_attempt = 0u32;
+    let mut live_rpc = rpc_client;
 
-    match result {
-        Ok(()) => {
-            tracing::info!("Chain Watcher stopped gracefully");
-        }
-        Err(ChainWatcherError::Disconnected) => {
-            tracing::error!("WebSocket disconnected, service stopping");
-            // In production, you'd want to implement reconnection logic
-            return Err(anyhow::anyhow!("WebSocket disconnected"));
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "Chain Watcher stopped with error");
-            return Err(e.into());
+    loop {
+        let result = watcher::run(
+            &config,
+            db_pool.clone(),
+            &mut redis_conn,
+            &live_rpc,
+            leader_cache.clone(),
+            polymarket_client.clone(),
+            shutdown_tx.subscribe(),
+        )
+        .await;
+
+        match result {
+            Ok(()) => {
+                tracing::info!("Chain Watcher stopped gracefully");
+                break;
+            }
+            Err(ChainWatcherError::Disconnected) | Err(ChainWatcherError::Rpc(_)) => {
+                reconnect_attempt += 1;
+                let delay = std::time::Duration::from_secs(2u64.pow(reconnect_attempt.min(6)));
+                tracing::warn!(
+                    attempt = reconnect_attempt,
+                    retry_in_secs = delay.as_secs(),
+                    "WebSocket disconnected, reconnecting"
+                );
+                tokio::time::sleep(delay).await;
+
+                // Re-establish RPC connection (primary + fallback)
+                let fallback = config.polygon_ws_fallback_url.as_deref();
+                match connect_with_fallback(&config.polygon_ws_url, fallback).await {
+                    Ok((new_client, url)) => {
+                        tracing::info!(url = %url, "Reconnected to Polygon RPC");
+                        live_rpc = new_client;
+                        reconnect_attempt = 0;
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "Reconnection failed, will retry");
+                        continue;
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "Chain Watcher stopped with error");
+                return Err(e.into());
+            }
         }
     }
 

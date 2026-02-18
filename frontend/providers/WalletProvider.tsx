@@ -16,7 +16,7 @@ const loadSafeUtils = async () => {
   }
   return { deriveSafe, getContractConfig };
 };
-import getMagic, { POLYGON_RPC_URL } from "../lib/magic";
+import getMagic, { initMagic } from "../lib/magic";
 import { WalletContext } from "./WalletContext";
 
 export default function WalletProvider({ children }: { children: React.ReactNode }) {
@@ -30,15 +30,17 @@ export default function WalletProvider({ children }: { children: React.ReactNode
 
   // Only check Magic availability on client side to avoid hydration mismatch
   useEffect(() => {
-    setMagicAvailable(!!getMagic());
+    initMagic().then((m) => setMagicAvailable(!!m));
   }, []);
 
   // Restore session on mount if user is already logged in
   useEffect(() => {
     const restoreSession = async () => {
       setIsRestoring(true);
+      // Initialize Magic with a working RPC (probes primary, falls back to public)
+      await initMagic();
       const magic = getMagic();
-      
+
       if (!magic) {
         setIsRestoring(false);
         return;
@@ -126,6 +128,7 @@ export default function WalletProvider({ children }: { children: React.ReactNode
   }, []); // Only run on mount
 
   const connect = useCallback(async (email?: string) => {
+    await initMagic();
     const magic = getMagic();
     if (!magic) {
       throw new Error("Magic Link is not configured. Please check your API key.");

@@ -3,6 +3,7 @@ import { RelayClient, OperationType } from "@polymarket/builder-relayer-client";
 import { encodeFunctionData, maxUint256, createPublicClient, http } from "viem";
 import { polygon } from "viem/chains";
 import { useWallet } from "../providers/WalletContext";
+import { getWorkingRpcUrl } from "../lib/magic";
 
 // Contract addresses on Polygon
 const USDC_E_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";
@@ -57,11 +58,12 @@ const ERC1155_ABI = [
   },
 ] as const;
 
-// Polygon RPC for checking approvals
-const getPublicClient = () => {
+// Polygon RPC for checking approvals — uses cached working URL
+const getPublicClientAsync = async () => {
+  const rpcUrl = await getWorkingRpcUrl();
   return createPublicClient({
     chain: polygon,
-    transport: http(process.env.NEXT_PUBLIC_POLYGON_RPC_URL || "https://polygon-rpc.com"),
+    transport: http(rpcUrl),
   });
 };
 
@@ -78,7 +80,7 @@ export default function useTokenApprovals(relayClient?: RelayClient) {
       return { allApproved: false, usdcApprovals: {}, ctfApprovals: {} };
     }
 
-    const publicClient = getPublicClient();
+    const publicClient = await getPublicClientAsync();
 
     // Check USDC.e approvals (ERC-20)
     const usdcSpenders = [CTF_CONTRACT, CTF_EXCHANGE, NEG_RISK_CTF_EXCHANGE, NEG_RISK_ADAPTER];

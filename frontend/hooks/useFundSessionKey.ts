@@ -3,11 +3,12 @@ import { RelayClient, OperationType } from "@polymarket/builder-relayer-client";
 import { encodeFunctionData, createPublicClient, http } from "viem";
 import { polygon } from "viem/chains";
 import { useWallet } from "../providers/WalletContext";
+import { getWorkingRpcUrl } from "../lib/magic";
 
 const USDC_E_ADDRESS = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174"; // USDC.e (bridged) — required for Polymarket
 const USDC_NATIVE_ADDRESS = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"; // Native USDC on Polygon
 const UNISWAP_V3_ROUTER = "0xE592427A0AEce92De3Edee1F18E0157C05861564"; // Uniswap V3 SwapRouter on Polygon
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3002";
 
 const ERC20_ABI = [
   {
@@ -61,13 +62,13 @@ const UNISWAP_ROUTER_ABI = [
   },
 ] as const;
 
-const getPublicClient = () =>
-  createPublicClient({
+const getPublicClientAsync = async () => {
+  const rpcUrl = await getWorkingRpcUrl();
+  return createPublicClient({
     chain: polygon,
-    transport: http(
-      process.env.NEXT_PUBLIC_POLYGON_RPC_URL || "https://polygon-rpc.com"
-    ),
+    transport: http(rpcUrl),
   });
+};
 
 export interface FundSessionKeyParams {
   sessionKeyId: string;
@@ -104,7 +105,7 @@ export default function useFundSessionKey(relayClient?: RelayClient) {
         throw new Error("Safe address not available");
       }
 
-      const publicClient = getPublicClient();
+      const publicClient = await getPublicClientAsync();
       
       // Step 1: Approve Uniswap router to spend native USDC
       const approveData = encodeFunctionData({
@@ -193,7 +194,7 @@ export default function useFundSessionKey(relayClient?: RelayClient) {
         }
 
         // Check Safe's USDC.e balance (Polymarket uses USDC.e)
-        const publicClient = getPublicClient();
+        const publicClient = await getPublicClientAsync();
         const [balanceUsdce, balanceNative] = await Promise.all([
           publicClient.readContract({
             address: USDC_E_ADDRESS as `0x${string}`,

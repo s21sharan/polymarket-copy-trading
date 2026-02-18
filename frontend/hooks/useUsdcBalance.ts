@@ -2,7 +2,9 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { providers, Contract } from "ethers";
-import { POLYGON_RPC_URL } from "../lib/magic";
+import { getWorkingRpcUrl } from "../lib/magic";
+
+const POLYGON_NETWORK = { chainId: 137, name: "matic" };
 
 // USDC contract addresses on Polygon
 const USDC_ADDRESS = "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"; // Native USDC
@@ -39,7 +41,8 @@ export default function useUsdcBalance(address: string | undefined): UsdcBalance
     setError(null);
 
     try {
-      const provider = new providers.JsonRpcProvider(POLYGON_RPC_URL);
+      const rpcUrl = await getWorkingRpcUrl();
+      const provider = new providers.StaticJsonRpcProvider(rpcUrl, POLYGON_NETWORK);
 
       // Fetch both USDC and USDC.e balances
       const usdcContract = new Contract(USDC_ADDRESS, ERC20_ABI, provider);

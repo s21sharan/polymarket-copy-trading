@@ -22,6 +22,9 @@ pub const DEFAULT_MAX_CATCHUP_BLOCKS: u64 = 5_000;
 /// Default Polymarket API base URL.
 pub const DEFAULT_POLYMARKET_API_URL: &str = "https://clob.polymarket.com";
 
+/// Default public Polygon WebSocket RPC fallback.
+pub const DEFAULT_POLYGON_WS_FALLBACK: &str = "wss://polygon-bor-rpc.publicnode.com";
+
 /// Configuration for the Chain Watcher service.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -51,6 +54,9 @@ pub struct Config {
 
     /// Polymarket API base URL.
     pub polymarket_api_url: String,
+
+    /// Fallback WebSocket URL for Polygon RPC (used when primary fails).
+    pub polygon_ws_fallback_url: Option<String>,
 }
 
 impl Config {
@@ -107,6 +113,11 @@ impl Config {
         let polymarket_api_url = env::var("POLYMARKET_API_URL")
             .unwrap_or_else(|_| DEFAULT_POLYMARKET_API_URL.to_string());
 
+        let polygon_ws_fallback_url = Some(
+            env::var("POLYGON_WS_FALLBACK_URL")
+                .unwrap_or_else(|_| DEFAULT_POLYGON_WS_FALLBACK.to_string()),
+        );
+
         Ok(Self {
             polygon_ws_url,
             polygon_http_url,
@@ -117,6 +128,7 @@ impl Config {
             catchup_batch_size,
             max_catchup_blocks,
             polymarket_api_url,
+            polygon_ws_fallback_url,
         })
     }
 }
