@@ -57,6 +57,9 @@ pub struct Config {
 
     /// Fallback WebSocket URL for Polygon RPC (used when primary fails).
     pub polygon_ws_fallback_url: Option<String>,
+
+    /// If true, skip startup catchup (use for development to save RPC calls).
+    pub skip_startup_catchup: bool,
 }
 
 impl Config {
@@ -74,6 +77,7 @@ impl Config {
     /// - `CATCHUP_BATCH_SIZE`: Batch size for catch-up queries (default: 100)
     /// - `CATCHUP_MAX_BLOCKS`: Max gap to replay; larger gaps skip to current (default: 5000)
     /// - `POLYMARKET_API_URL`: Polymarket API base URL
+    /// - `SKIP_STARTUP_CATCHUP`: If set (e.g. "true"), skip startup catchup (dev only; saves RPC)
     pub fn from_env() -> Result<Self> {
         let polygon_ws_url = env::var("POLYGON_WS_URL")
             .map_err(|_| ChainWatcherError::Config("POLYGON_WS_URL is required".to_string()))?;
@@ -118,6 +122,11 @@ impl Config {
                 .unwrap_or_else(|_| DEFAULT_POLYGON_WS_FALLBACK.to_string()),
         );
 
+        let skip_startup_catchup = env::var("SKIP_STARTUP_CATCHUP")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(false);
+
         Ok(Self {
             polygon_ws_url,
             polygon_http_url,
@@ -129,6 +138,7 @@ impl Config {
             max_catchup_blocks,
             polymarket_api_url,
             polygon_ws_fallback_url,
+            skip_startup_catchup,
         })
     }
 }
@@ -239,6 +249,7 @@ mod tests {
             assert_eq!(config.catchup_block_lookback, DEFAULT_CATCHUP_LOOKBACK);
             assert_eq!(config.catchup_batch_size, DEFAULT_CATCHUP_BATCH_SIZE);
             assert_eq!(config.polymarket_api_url, DEFAULT_POLYMARKET_API_URL);
+            assert!(!config.skip_startup_catchup);
 
             clear_env_vars();
         }
@@ -266,6 +277,22 @@ mod tests {
             assert_eq!(config.catchup_block_lookback, 500);
             assert_eq!(config.catchup_batch_size, 50);
             assert_eq!(config.polymarket_api_url, "https://api.example.com");
+
+            clear_env_vars();
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn test_config_skip_startup_catchup() {
+        unsafe {
+            clear_env_vars();
+            env::set_var("POLYGON_WS_URL", "wss://polygon.example.com");
+            env::set_var("DATABASE_URL", "postgres://localhost/test");
+            env::set_var("REDIS_URL", "redis://localhost");
+            env::set_var("SKIP_STARTUP_CATCHUP", "true");
+            let config = Config::from_env().unwrap();
+            assert!(config.skip_startup_catchup);
 
             clear_env_vars();
         }

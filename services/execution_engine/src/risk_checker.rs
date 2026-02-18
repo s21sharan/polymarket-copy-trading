@@ -14,15 +14,18 @@ use portfolio::{Outcome, PositionDelta};
 use redis::aio::MultiplexedConnection;
 use risk::{check_risk, RiskCheckContext, RiskCheckResult, RiskLimits as RiskLimitsType};
 
+/// Precomputed exposure and token prices for a plan (built once per plan, reused for each target).
+pub struct PrecomputedExposure<'a> {
+    pub token_prices: &'a HashMap<String, Decimal>,
+    pub current_exposure_per_market: &'a HashMap<String, Decimal>,
+    pub current_total_exposure: Decimal,
+}
+
 /// Check risk for a target position from a rebalance plan.
 ///
-/// This function:
-/// 1. Fetches relationship status and session key validity
-/// 2. Fetches risk limits from database
-/// 3. Calculates current exposure (per-market and total)
-/// 4. Fetches daily realized PnL
-/// 5. Gets market liquidity from book cache
-/// 6. Builds risk check context and calls risk::check_risk()
+/// When `precomputed` is `Some`, uses the provided token_prices and exposure (computed once per
+/// plan) so exposure is correct for all follower positions. When `None`, falls back to building
+/// a single-token price map and querying exposure (legacy; undercounts other positions).
 pub async fn check_risk_for_target(
     db_pool: &PgPool,
     redis_conn: &mut MultiplexedConnection,
@@ -32,6 +35,7 @@ pub async fn check_risk_for_target(
     outcome: Outcome,
     desired_delta: Decimal,
     book: &BookCache,
+    precomputed: Option<&PrecomputedExposure<'_>>,
 ) -> Result<RiskCheckResult> {
     // 1. Fetch relationship status
     let relationship_status = get_relationship_status(db_pool, relationship_id).await?;
@@ -42,22 +46,34 @@ pub async fn check_risk_for_target(
     // 3. Fetch risk limits
     let db_risk_limits = get_risk_limits(db_pool, relationship_id).await?;
 
-    // 4. Calculate current exposure
-    // First, we need token prices for all positions
-    // For now, we'll use the current token's price from the book
-    // In a full implementation, you'd fetch prices for all tokens
-    let token_price = book.mid_price().ok_or_else(|| {
-        crate::error::ExecutionEngineError::InvalidBookCache(
-            format!("Cannot determine token price for {}", token_id)
-        )
-    })?;
-
-    // Build token prices map (just this token for now)
-    let mut token_prices = HashMap::new();
-    token_prices.insert(token_id.to_string(), token_price);
-
-    let (current_exposure_per_market, current_total_exposure) =
-        get_current_exposure(db_pool, relationship_id, &token_prices).await?;
+    // 4. Current exposure and price for this token
+    let (current_exposure_per_market, current_total_exposure, token_price) = match precomputed {
+        Some(p) => {
+            let price = p.token_prices.get(token_id).copied().or_else(|| book.mid_price());
+            let price = price.ok_or_else(|| {
+                crate::error::ExecutionEngineError::InvalidBookCache(
+                    format!("Cannot determine token price for {}", token_id)
+                )
+            })?;
+            (
+                p.current_exposure_per_market.clone(),
+                p.current_total_exposure,
+                price,
+            )
+        }
+        None => {
+            let token_price = book.mid_price().ok_or_else(|| {
+                crate::error::ExecutionEngineError::InvalidBookCache(
+                    format!("Cannot determine token price for {}", token_id)
+                )
+            })?;
+            let mut token_prices = HashMap::new();
+            token_prices.insert(token_id.to_string(), token_price);
+            let (per_market, total) =
+                get_current_exposure(db_pool, relationship_id, &token_prices).await?;
+            (per_market, total, token_price)
+        }
+    };
 
     // 5. Fetch daily realized PnL
     let today = Utc::now().date_naive();

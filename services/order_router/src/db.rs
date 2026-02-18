@@ -438,12 +438,12 @@ pub async fn update_position(
     // Get follower wallet address
     let wallet_addr = get_follower_wallet_address(pool, relationship_id).await?;
 
-    // Upsert position
+    // Upsert position (schema uses owner_wallet_addr, not wallet_address)
     sqlx::query(
         r#"
-        INSERT INTO positions (wallet_address, token_id, balance)
+        INSERT INTO positions (owner_wallet_addr, token_id, balance)
         VALUES ($1, $2, $3)
-        ON CONFLICT (wallet_address, token_id)
+        ON CONFLICT (owner_wallet_addr, token_id)
         DO UPDATE SET balance = positions.balance + $3
         "#,
     )

@@ -169,6 +169,77 @@ pub async fn get_risk_limits(pool: &PgPool, relationship_id: Uuid) -> Result<Ris
     })
 }
 
+/// Row from positions + market_tokens for a follower's positions (raw balance, for exposure).
+#[derive(Debug, Clone)]
+pub struct FollowerPositionRow {
+    pub token_id: String,
+    pub balance_raw: String,
+    pub market_id: String,
+    pub decimals: i32,
+}
+
+/// Get all position rows (token_id, balance_raw, market_id, decimals) for the relationship's follower.
+/// Used to build token_prices and compute exposure once per plan without re-querying per target.
+pub async fn get_follower_position_rows(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<Vec<FollowerPositionRow>> {
+    let wallet_addr = get_follower_wallet_address(pool, relationship_id).await?;
+
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            p.token_id,
+            p.balance::text as balance,
+            mt.market_id,
+            mt.decimals
+        FROM positions p
+        JOIN market_tokens mt ON mt.token_id = p.token_id
+        WHERE p.owner_wallet_addr = $1
+          AND p.balance != 0
+        "#,
+    )
+    .bind(wallet_addr.to_lowercase())
+    .fetch_all(pool)
+    .await?;
+
+    let out: Vec<FollowerPositionRow> = rows
+        .into_iter()
+        .map(|row| FollowerPositionRow {
+            token_id: row.get("token_id"),
+            balance_raw: row.get("balance"),
+            market_id: row.get("market_id"),
+            decimals: row.get::<i32, _>("decimals"),
+        })
+        .collect();
+
+    Ok(out)
+}
+
+/// Compute (per_market_exposure, total_exposure) from position rows and token prices.
+/// Same formula as get_current_exposure: exposure = abs(balance_human * price) per position.
+pub fn compute_exposure_from_rows(
+    rows: &[FollowerPositionRow],
+    token_prices: &HashMap<String, Decimal>,
+) -> (HashMap<String, Decimal>, Decimal) {
+    let mut per_market: HashMap<String, Decimal> = HashMap::new();
+    let mut total = Decimal::ZERO;
+
+    for row in rows {
+        let balance_raw = Decimal::from_str(&row.balance_raw).unwrap_or(Decimal::ZERO);
+        let divisor = Decimal::from(10i64).powi(row.decimals as i64);
+        let balance_human = balance_raw / divisor;
+
+        let price = token_prices.get(&row.token_id).copied().unwrap_or(Decimal::ZERO);
+        let exposure = balance_human.abs() * price;
+
+        *per_market.entry(row.market_id.clone()).or_insert(Decimal::ZERO) += exposure;
+        total += exposure;
+    }
+
+    (per_market, total)
+}
+
 /// Get follower wallet address for a relationship.
 pub async fn get_follower_wallet_address(
     pool: &PgPool,

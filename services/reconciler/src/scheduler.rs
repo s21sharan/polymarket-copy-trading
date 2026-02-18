@@ -271,7 +271,7 @@ impl Default for SchedulerConfig {
     fn default() -> Self {
         Self {
             drift_check_interval_secs: 300,
-            catchup_check_interval_secs: 60,
+            catchup_check_interval_secs: 300,
             startup_resync_enabled: true,
         }
     }

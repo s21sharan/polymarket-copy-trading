@@ -104,38 +104,8 @@ pub async fn ensure_consumer_groups(
     Ok(())
 }
 
-/// Read order intents from the stream using XREADGROUP.
-pub async fn read_order_intents(
-    conn: &mut redis::aio::MultiplexedConnection,
-    consumer_name: &str,
-    count: usize,
-    block_ms: u64,
-) -> Result<Vec<OrderIntentMessage>> {
-    let result: redis::RedisResult<Vec<redis::Value>> = redis::cmd("XREADGROUP")
-        .arg("GROUP")
-        .arg(CONSUMER_GROUP)
-        .arg(consumer_name)
-        .arg("COUNT")
-        .arg(count)
-        .arg("BLOCK")
-        .arg(block_ms)
-        .arg("STREAMS")
-        .arg(ORDER_INTENT_STREAM)
-        .arg(">")
-        .query_async(conn)
-        .await;
-
-    let raw_result = match result {
-        Ok(r) => r,
-        Err(e) => {
-            // Handle timeout (nil response)
-            if e.kind() == redis::ErrorKind::TypeError {
-                return Ok(vec![]);
-            }
-            return Err(e.into());
-        }
-    };
-
+/// Parse XREADGROUP response for OrderIntentV1 messages.
+fn parse_order_intent_messages(raw_result: Vec<redis::Value>) -> Result<Vec<OrderIntentMessage>> {
     let mut messages = Vec::new();
 
     if raw_result.is_empty() {
@@ -199,13 +169,40 @@ pub async fn read_order_intents(
     Ok(messages)
 }
 
-/// Read fill events from the stream using XREADGROUP.
-pub async fn read_fill_events(
+/// Read order intents from the stream using XREADGROUP.
+/// First tries to read pending messages (using "0"), then new messages (using ">").
+pub async fn read_order_intents(
     conn: &mut redis::aio::MultiplexedConnection,
     consumer_name: &str,
     count: usize,
     block_ms: u64,
-) -> Result<Vec<FillEventMessage>> {
+) -> Result<Vec<OrderIntentMessage>> {
+    // First, try to read pending messages (messages that were read but not ACKed)
+    let pending_result: redis::RedisResult<Vec<redis::Value>> = redis::cmd("XREADGROUP")
+        .arg("GROUP")
+        .arg(CONSUMER_GROUP)
+        .arg(consumer_name)
+        .arg("COUNT")
+        .arg(count)
+        .arg("STREAMS")
+        .arg(ORDER_INTENT_STREAM)
+        .arg("0")
+        .query_async(conn)
+        .await;
+
+    // Parse pending messages if any
+    if let Ok(raw_result) = pending_result {
+        let pending_messages = parse_order_intent_messages(raw_result)?;
+        if !pending_messages.is_empty() {
+            tracing::debug!(
+                count = pending_messages.len(),
+                "Reading pending order intents"
+            );
+            return Ok(pending_messages);
+        }
+    }
+
+    // No pending messages, read new messages
     let result: redis::RedisResult<Vec<redis::Value>> = redis::cmd("XREADGROUP")
         .arg("GROUP")
         .arg(CONSUMER_GROUP)
@@ -215,7 +212,7 @@ pub async fn read_fill_events(
         .arg("BLOCK")
         .arg(block_ms)
         .arg("STREAMS")
-        .arg(FILL_EVENT_STREAM)
+        .arg(ORDER_INTENT_STREAM)
         .arg(">")
         .query_async(conn)
         .await;
@@ -231,6 +228,11 @@ pub async fn read_fill_events(
         }
     };
 
+    parse_order_intent_messages(raw_result)
+}
+
+/// Parse XREADGROUP response for FillEventV1 messages.
+fn parse_fill_event_messages(raw_result: Vec<redis::Value>) -> Result<Vec<FillEventMessage>> {
     let mut messages = Vec::new();
 
     if raw_result.is_empty() {
@@ -292,6 +294,68 @@ pub async fn read_fill_events(
     }
 
     Ok(messages)
+}
+
+/// Read fill events from the stream using XREADGROUP.
+/// First tries to read pending messages (using "0"), then new messages (using ">").
+pub async fn read_fill_events(
+    conn: &mut redis::aio::MultiplexedConnection,
+    consumer_name: &str,
+    count: usize,
+    block_ms: u64,
+) -> Result<Vec<FillEventMessage>> {
+    // First, try to read pending messages (messages that were read but not ACKed)
+    let pending_result: redis::RedisResult<Vec<redis::Value>> = redis::cmd("XREADGROUP")
+        .arg("GROUP")
+        .arg(CONSUMER_GROUP)
+        .arg(consumer_name)
+        .arg("COUNT")
+        .arg(count)
+        .arg("STREAMS")
+        .arg(FILL_EVENT_STREAM)
+        .arg("0")
+        .query_async(conn)
+        .await;
+
+    // Parse pending messages if any
+    if let Ok(raw_result) = pending_result {
+        let pending_messages = parse_fill_event_messages(raw_result)?;
+        if !pending_messages.is_empty() {
+            tracing::debug!(
+                count = pending_messages.len(),
+                "Reading pending fill events"
+            );
+            return Ok(pending_messages);
+        }
+    }
+
+    // No pending messages, read new messages
+    let result: redis::RedisResult<Vec<redis::Value>> = redis::cmd("XREADGROUP")
+        .arg("GROUP")
+        .arg(CONSUMER_GROUP)
+        .arg(consumer_name)
+        .arg("COUNT")
+        .arg(count)
+        .arg("BLOCK")
+        .arg(block_ms)
+        .arg("STREAMS")
+        .arg(FILL_EVENT_STREAM)
+        .arg(">")
+        .query_async(conn)
+        .await;
+
+    let raw_result = match result {
+        Ok(r) => r,
+        Err(e) => {
+            // Handle timeout (nil response)
+            if e.kind() == redis::ErrorKind::TypeError {
+                return Ok(vec![]);
+            }
+            return Err(e.into());
+        }
+    };
+
+    parse_fill_event_messages(raw_result)
 }
 
 /// Publish order submit result to stream.

@@ -87,7 +87,7 @@ impl Config {
         let catchup_check_interval_secs = env::var("CATCHUP_CHECK_INTERVAL_SECS")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(60); // 1 minute default
+            .unwrap_or(300); // 5 minutes default (reduces RPC calls; was 60)
 
         let drift_threshold_percent = env::var("DRIFT_THRESHOLD_PERCENT")
             .ok()
@@ -112,7 +112,7 @@ impl Config {
         let catchup_block_range = env::var("CATCHUP_BLOCK_RANGE")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(1000);
+            .unwrap_or(2000); // larger chunks = fewer get_logs per gap (was 1000)
 
         let max_catchup_blocks = env::var("MAX_CATCHUP_BLOCKS")
             .ok()
@@ -148,12 +148,12 @@ impl Default for Config {
             redis_url: "redis://localhost:6379".to_string(),
             polygon_rpc_url: "https://polygon-rpc.com".to_string(),
             drift_check_interval_secs: 300,
-            catchup_check_interval_secs: 60,
+            catchup_check_interval_secs: 300,
             drift_threshold_percent: Decimal::from_str("1.0").unwrap(),
             min_drift_size: Decimal::from_str("0.1").unwrap(),
             max_positions_per_run: 100,
             startup_resync_enabled: true,
-            catchup_block_range: 1000,
+            catchup_block_range: 2000,
             max_catchup_blocks: 10000,
             ctf_exchange_address: "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E".to_string(),
         }
@@ -245,12 +245,12 @@ mod tests {
         assert_eq!(config.redis_url, "redis://localhost:6379");
         assert_eq!(config.polygon_rpc_url, "https://polygon-rpc.com");
         assert_eq!(config.drift_check_interval_secs, 300);
-        assert_eq!(config.catchup_check_interval_secs, 60);
+        assert_eq!(config.catchup_check_interval_secs, 300);
         assert_eq!(config.drift_threshold_percent, dec!(1.0));
         assert_eq!(config.min_drift_size, dec!(0.1));
         assert_eq!(config.max_positions_per_run, 100);
         assert!(config.startup_resync_enabled);
-        assert_eq!(config.catchup_block_range, 1000);
+        assert_eq!(config.catchup_block_range, 2000);
         assert_eq!(config.max_catchup_blocks, 10000);
     }
 
@@ -460,12 +460,12 @@ mod tests {
         let config = Config::default();
 
         assert_eq!(config.drift_check_interval_secs, 300);
-        assert_eq!(config.catchup_check_interval_secs, 60);
+        assert_eq!(config.catchup_check_interval_secs, 300);
         assert_eq!(config.drift_threshold_percent, dec!(1.0));
         assert_eq!(config.min_drift_size, dec!(0.1));
         assert_eq!(config.max_positions_per_run, 100);
         assert!(config.startup_resync_enabled);
-        assert_eq!(config.catchup_block_range, 1000);
+        assert_eq!(config.catchup_block_range, 2000);
         assert_eq!(config.max_catchup_blocks, 10000);
         assert!(!config.ctf_exchange_address.is_empty());
     }

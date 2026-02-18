@@ -180,8 +180,11 @@ async fn main() -> anyhow::Result<()> {
         "Retrieved last processed block"
     );
 
-    // Run catch-up if needed
-    if last_processed_block < current_block {
+    // Run catch-up if needed (skip when SKIP_STARTUP_CATCHUP=true for development)
+    if config.skip_startup_catchup {
+        tracing::info!("Skipping startup catchup (SKIP_STARTUP_CATCHUP); advancing cursor to current block");
+        db::set_catchup_cursor(&db_pool, current_block).await?;
+    } else if last_processed_block < current_block {
         let gap = current_block - last_processed_block;
         if last_processed_block > 0 && gap > config.max_catchup_blocks {
             tracing::warn!(

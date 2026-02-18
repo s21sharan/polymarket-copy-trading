@@ -1,10 +1,14 @@
 //! Startup catch-up logic for processing missed blocks.
+//!
+//! We persist the catchup cursor after each batch so that a restart (e.g. 429,
+//! crash) does not re-scan the same blocks and burn RPC CU again.
 
 use chain::{RpcClient, RpcClientExt};
 use sqlx::PgPool;
 use std::sync::Arc;
 
 use crate::config::Config;
+use crate::db;
 use crate::error::Result;
 use crate::leader_cache::LeaderCache;
 use crate::polymarket_api::PolymarketClient;
@@ -92,6 +96,15 @@ pub async fn run_catchup<R: RpcClient + RpcClientExt>(
         }
 
         total_logs_processed += batch_log_count as u64;
+
+        // Persist cursor so a restart resumes from here instead of re-scanning (saves RPC CU).
+        if let Err(e) = db::set_catchup_cursor(db_pool.as_ref(), batch_end).await {
+            tracing::warn!(
+                error = %e,
+                batch_end = batch_end,
+                "Failed to persist catchup cursor after batch; next run may re-scan"
+            );
+        }
 
         tracing::debug!(
             from_block = current,

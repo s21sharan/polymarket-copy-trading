@@ -22,11 +22,14 @@ docker compose logs signer --tail=50
 - **`Plan processed`** (new) – One line per rebalance plan with:
   - `targets_with_book` – How many targets had order book data.
   - `missing_book` – How many were skipped for "Book cache not found".
-  - `risk_rejected` – How many failed risk check.
+  - `resolved_skipped` – Skipped (WS resolved or very low liquidity < 20 USDC).
+  - `liquidity_skipped` – Skipped because book liquidity was below the relationship's `min_liquidity_usdc` (not counted as risk reject).
+  - `risk_rejected` – How many failed risk check (limits, session key, daily loss, etc.).
   - `intents_published` – How many order intents were sent to Redis.
 
   If **`intents_published` is 0**:
   - `missing_book` high → clob_ws may not have sent book updates yet, or subscription failed. Check clob_ws for "Re-subscribed to market channel for N tokens".
+  - `liquidity_skipped` high → Books exist but liquidity < min_liquidity_usdc (e.g. expired or thin markets). Lower `min_liquidity_usdc` for testing or treat as expected skip.
   - `risk_rejected` high → Check relationship status (ACTIVE), session key validity, exposure/limit settings.
 
 - **`Published order intent`** – Each line is one order intent sent to the order_router stream. If you see these, the next step is order_router.
@@ -50,6 +53,7 @@ If you **never see** "Processing order intent":
 | Symptom | Likely cause |
 |--------|---------------|
 | `targets_with_book` = 0, `missing_book` = 40 | Book cache empty. Wait a bit after clob_ws "Re-subscribed to 49 tokens"; Polymarket may need a few seconds to send book updates. If it stays 0, check Redis and clob_ws subscription. |
+| `liquidity_skipped` high | Book liquidity below relationship's `min_liquidity_usdc` (default 500). Common for expired or thin markets. These are skips, not risk rejections. |
 | `risk_rejected` high | Relationship not ACTIVE, session key expired/revoked, or exposure/daily loss limits hit. Check DB and relationship/session key config. |
 | `intents_published` > 0 but no "Processing order intent" | order_router not consuming stream. Check `execution.order_intent.v1` in Redis and order_router consumer group / startup errors. |
 | "Processing order intent" then "Failed to process" | Read the error: Magic credentials, signer (ENCRYPTION_KEY, session key), or CLOB API (POLY_* / Magic API keys). |

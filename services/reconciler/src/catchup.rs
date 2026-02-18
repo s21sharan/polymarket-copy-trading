@@ -34,6 +34,14 @@ pub trait CatchupDatabase: Send + Sync {
 
     /// Check if a delta already exists (for deduplication).
     async fn delta_exists(&self, tx_hash: &str, log_index: u64) -> Result<bool>;
+
+    /// Persist recovered events to leader_deltas so the gap closes and we don't re-scan next run.
+    async fn persist_recovered_events(
+        &self,
+        leader_id: Uuid,
+        leader_wallet: &str,
+        events: &[RecoveredEvent],
+    ) -> Result<usize>;
 }
 
 /// Production database implementation.
@@ -112,6 +120,44 @@ impl CatchupDatabase for PostgresCatchupDatabase {
         .await?;
 
         Ok(row.is_some())
+    }
+
+    async fn persist_recovered_events(
+        &self,
+        leader_id: Uuid,
+        leader_wallet: &str,
+        events: &[RecoveredEvent],
+    ) -> Result<usize> {
+        use chrono::Utc;
+        let mut inserted = 0;
+        for event in events {
+            let payload = serde_json::json!({
+                "schema": "LeaderDeltaV1",
+                "leader_id": leader_id.to_string(),
+                "leader_proxy_wallet": leader_wallet,
+                "block_number": event.block_number,
+                "tx_hash": event.tx_hash,
+                "log_index": event.log_index,
+                "deltas": [],
+                "observed_at_ms": Utc::now().timestamp_millis()
+            });
+            let result = sqlx::query(
+                r#"
+                INSERT INTO leader_deltas (leader_id, block_number, tx_hash, log_index, payload)
+                VALUES ($1, $2, $3, $4, $5)
+                ON CONFLICT (tx_hash, log_index) DO NOTHING
+                "#,
+            )
+            .bind(leader_id)
+            .bind(event.block_number as i64)
+            .bind(&event.tx_hash)
+            .bind(event.log_index as i32)
+            .bind(&payload)
+            .execute(&self.pool)
+            .await?;
+            inserted += result.rows_affected() as usize;
+        }
+        Ok(inserted)
     }
 }
 
@@ -216,6 +262,32 @@ where
                                 if !new_events.is_empty() {
                                     events_recovered += new_events.len();
                                     leaders_needing_resync.push(leader_id);
+
+                                    // Persist so next run sees no gap and we don't re-scan (fixes overwork bug).
+                                    match self
+                                        .db
+                                        .persist_recovered_events(
+                                            leader_id,
+                                            &wallet_addr,
+                                            &new_events,
+                                        )
+                                        .await
+                                    {
+                                        Ok(n) => {
+                                            debug!(
+                                                leader_id = %leader_id,
+                                                persisted = n,
+                                                "Persisted recovered events to leader_deltas"
+                                            );
+                                        }
+                                        Err(e) => {
+                                            error!(
+                                                leader_id = %leader_id,
+                                                error = %e,
+                                                "Failed to persist recovered events; gap will be re-scanned next run"
+                                            );
+                                        }
+                                    }
 
                                     info!(
                                         leader_id = %leader_id,
@@ -491,6 +563,15 @@ impl CatchupDatabase for MockCatchupDatabase {
         Ok(self
             .existing_deltas
             .contains(&(tx_hash.to_string(), log_index)))
+    }
+
+    async fn persist_recovered_events(
+        &self,
+        _leader_id: Uuid,
+        _leader_wallet: &str,
+        events: &[RecoveredEvent],
+    ) -> Result<usize> {
+        Ok(events.len())
     }
 }
 

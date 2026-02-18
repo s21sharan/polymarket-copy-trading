@@ -7,11 +7,13 @@ use std::sync::Arc;
 use tokio::sync::broadcast;
 
 use crate::config::Config;
+use crate::db::{compute_exposure_from_rows, get_follower_position_rows, get_risk_limits};
 use crate::error::{ExecutionEngineError, Result};
 use crate::order_intent_generator::generate_order_intent;
 use crate::redis_ops;
-use crate::risk_checker::check_risk_for_target;
+use crate::risk_checker::{check_risk_for_target, PrecomputedExposure};
 use portfolio::Outcome;
+use std::collections::HashMap;
 use rust_decimal::Decimal;
 use std::str::FromStr;
 use uuid::Uuid;
@@ -191,6 +193,28 @@ async fn process_plan(
     let mut risk_rejected = 0usize;
     let mut intents_published = 0usize;
     let mut resolved_skipped = 0usize;
+    let mut liquidity_skipped = 0usize;
+
+    // Fetch risk limits once per plan (for min_liquidity skip and risk checker).
+    let risk_limits = get_risk_limits(db_pool, relationship_id).await?;
+
+    // Precompute token prices and current exposure once per plan (for accurate risk exposure).
+    let position_rows = get_follower_position_rows(db_pool, relationship_id).await?;
+    let mut token_prices: HashMap<String, Decimal> = HashMap::new();
+    for row in &position_rows {
+        let price = match redis_ops::get_book_cache(redis_conn, &row.token_id).await? {
+            Some(book) => book.mid_price().unwrap_or(Decimal::ZERO),
+            None => Decimal::ZERO,
+        };
+        token_prices.insert(row.token_id.clone(), price);
+    }
+    let (current_exposure_per_market, current_total_exposure) =
+        compute_exposure_from_rows(&position_rows, &token_prices);
+    let precomputed = PrecomputedExposure {
+        token_prices: &token_prices,
+        current_exposure_per_market: &current_exposure_per_market,
+        current_total_exposure,
+    };
 
     // Process each target (book from clob_ws, resolution from WS market_resolved in Redis)
     for target in &plan.targets {
@@ -231,6 +255,20 @@ async fn process_plan(
             continue;
         }
 
+        // Skip when book liquidity is below relationship's min_liquidity (do not count as risk reject).
+        if book.liquidity_usdc().unwrap_or(Decimal::ZERO) < risk_limits.min_liquidity_usdc {
+            liquidity_skipped += 1;
+            let liquidity = book.liquidity_usdc().unwrap_or(Decimal::ZERO);
+            tracing::debug!(
+                token_id = %target.token_id,
+                market_id = %target.market_id,
+                liquidity_usdc = %liquidity,
+                min_liquidity_usdc = %risk_limits.min_liquidity_usdc,
+                "Insufficient liquidity for trading, skipping target"
+            );
+            continue;
+        }
+
         // Convert outcome string to Outcome enum
         let outcome = match target.outcome.as_str() {
             "YES" => Outcome::Yes,
@@ -238,7 +276,7 @@ async fn process_plan(
             "OTHER" | _ => Outcome::Other,
         };
 
-        // Run risk check
+        // Run risk check (with precomputed exposure so all positions are valued correctly)
         let risk_result = check_risk_for_target(
             db_pool,
             redis_conn,
@@ -248,6 +286,7 @@ async fn process_plan(
             outcome,
             target.desired_delta,
             &book,
+            Some(&precomputed),
         ).await?;
 
         match risk_result {
@@ -323,6 +362,7 @@ async fn process_plan(
         targets_with_book = with_book,
         missing_book = missing_book,
         resolved_skipped = resolved_skipped,
+        liquidity_skipped = liquidity_skipped,
         risk_rejected = risk_rejected,
         intents_published = intents_published,
         "Plan processed"
