@@ -12,13 +12,14 @@ use uuid::Uuid;
 
 use crate::db;
 use crate::error::{ApiError, Result};
+use crate::leader_quality::compute_leader_quality;
 use crate::onchain_verification::OnChainVerifier;
 use crate::types::{
     ActivateRelationshipRequest, ApproveSessionKeyRequest, ApproveSessionKeyResponse,
     CheckWalletExistsQuery, CreateMagicSessionRequest, CreateMagicSessionResponse,
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
     CreateSessionKeyResponse, DeleteRelationshipQuery, GetOrCreateLeaderByAddressRequest,
-    LeaderDeltaResponse, LeaderResponse, ListRelationshipsQuery, RelationshipDetail,
+    LeaderDeltaResponse, LeaderQualityResponse, LeaderResponse, ListRelationshipsQuery, RelationshipDetail,
     RelationshipListItem, RelationshipStatusResponse, SessionKeyPolicyResponse, TestOrderRequest,
     TestOrderResponse, UpdateRelationshipRequest, WithdrawSessionKeyRequest,
     WithdrawSessionKeyResponse,
@@ -87,6 +88,57 @@ pub async fn get_leader_deltas(
     // Fetch the most recent 100 deltas
     let deltas = db::get_leader_deltas(&pool, leader_id, 100).await?;
     Ok(Json(deltas))
+}
+
+/// Get leader quality report (high-frequency trading detection).
+///
+/// First checks the database for stored leader_deltas. If insufficient data
+/// (< 10 events), falls back to querying Polygon on-chain Transfer events
+/// for the leader's wallet address.
+pub async fn get_leader_quality(
+    State(pool): State<PgPool>,
+    Path(leader_id): Path<Uuid>,
+) -> Result<Json<LeaderQualityResponse>> {
+    // Try DB timestamps first
+    let mut timestamps = db::get_leader_delta_timestamps(&pool, leader_id).await?;
+
+    // If insufficient DB data, try on-chain fallback
+    if timestamps.len() < 10 {
+        let leader = db::get_leader_by_id(&pool, leader_id).await?;
+        match crate::onchain_quality::fetch_onchain_trade_timestamps(&leader.leader_proxy_addr)
+            .await
+        {
+            Ok(onchain_ts) => {
+                tracing::info!(
+                    leader_id = %leader_id,
+                    db_count = timestamps.len(),
+                    onchain_count = onchain_ts.len(),
+                    "Using on-chain fallback for leader quality"
+                );
+                timestamps = onchain_ts;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    leader_id = %leader_id,
+                    error = %e,
+                    "On-chain quality fallback failed, using DB data"
+                );
+            }
+        }
+    }
+
+    let report = compute_leader_quality(&timestamps);
+    Ok(Json(LeaderQualityResponse {
+        leader_id,
+        has_sufficient_data: report.has_sufficient_data,
+        high_frequency: report.high_frequency,
+        max_trades_per_hour: report.max_trades_per_hour,
+        trades_in_24h: report.trades_in_24h,
+        median_interval_secs: report.median_interval_secs,
+        burst_window_count: report.burst_window_count,
+        data_points: report.data_points,
+        exceeded_thresholds: report.exceeded_thresholds,
+    }))
 }
 
 /// Check if a wallet exists (for determining if user is new or existing).

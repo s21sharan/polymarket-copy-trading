@@ -301,6 +301,20 @@ pub struct TestOrderResponse {
     pub message: String,
 }
 
+/// Leader quality / high-frequency detection response.
+#[derive(Debug, Clone, Serialize)]
+pub struct LeaderQualityResponse {
+    pub leader_id: Uuid,
+    pub has_sufficient_data: bool,
+    pub high_frequency: bool,
+    pub max_trades_per_hour: usize,
+    pub trades_in_24h: usize,
+    pub median_interval_secs: Option<f64>,
+    pub burst_window_count: usize,
+    pub data_points: usize,
+    pub exceeded_thresholds: Vec<String>,
+}
+
 /// Request to approve CTF exchanges to spend USDC on behalf of a session key.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ApproveSessionKeyRequest {

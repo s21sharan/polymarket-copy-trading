@@ -131,11 +131,11 @@ pub async fn create_mock_account(
     sqlx::query(
         r#"
         INSERT INTO mock_balances (wallet_id, usdc_balance, initial_balance)
-        VALUES ($1, $2, $2)
+        VALUES ($1, $2::numeric, $2::numeric)
         "#,
     )
     .bind(wallet_id)
-    .bind(initial_usdc)
+    .bind(initial_usdc.to_string())
     .execute(pool)
     .await?;
 
@@ -363,10 +363,10 @@ pub async fn set_mock_balance(
 ) -> Result<Decimal> {
     let result = sqlx::query(
         r#"
-        UPDATE mock_balances SET usdc_balance = $1 WHERE wallet_id = $2
+        UPDATE mock_balances SET usdc_balance = $1::numeric WHERE wallet_id = $2
         "#,
     )
-    .bind(new_balance)
+    .bind(new_balance.to_string())
     .bind(wallet_id)
     .execute(pool)
     .await?;
