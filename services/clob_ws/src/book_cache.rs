@@ -3,7 +3,6 @@
 use clob::{BookLevel, BookSnapshot, WsBookUpdate};
 use redis::AsyncCommands;
 use redis::aio::MultiplexedConnection;
-use rust_decimal::Decimal;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -87,11 +86,13 @@ impl BookCache {
     }
 
     /// Update Redis cache with current book state.
+    /// Uses trimmed token_id so the key matches execution_engine lookups (plan token_ids may have whitespace).
     async fn update_redis_cache(
         &self,
         token_id: &str,
         book: &BookSnapshot,
     ) -> Result<(), ClobWsError> {
+        let token_id = token_id.trim();
         let cache_key = format!("book:{}", token_id);
 
         // Extract best bid/ask
@@ -149,6 +150,7 @@ impl BookCache {
     }
 
     /// Get current book snapshot for a token (for testing/debugging).
+    #[allow(dead_code)]
     pub async fn get_book(&self, token_id: &str) -> Option<BookSnapshot> {
         let books = self.books.lock().await;
         books.get(token_id).cloned()

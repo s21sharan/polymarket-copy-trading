@@ -12,6 +12,7 @@ pub mod config;
 pub mod error;
 pub mod plan_emitter;
 pub mod position_source;
+pub mod prune;
 pub mod reconciler;
 pub mod scheduler;
 pub mod types;

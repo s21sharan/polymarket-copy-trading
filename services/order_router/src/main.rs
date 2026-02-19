@@ -3,10 +3,8 @@
 //! Consumes OrderIntentV1 from Redis stream, signs orders, submits to CLOB,
 //! and processes fill events.
 
-use clob::{ClobClient, HttpClobClient};
-use order_router::{
-    clob_client, config::Config, fill_processor, order_processor, redis_ops,
-};
+use clob::HttpClobClient;
+use order_router::{config::Config, fill_processor, order_processor, redis_ops};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::str::FromStr;
 use std::sync::Arc;

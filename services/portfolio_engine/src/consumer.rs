@@ -144,10 +144,11 @@ async fn process_delta(
         return Ok(());
     }
 
-    tracing::debug!(
+    tracing::info!(
         leader_id = %delta.leader_id,
+        leader_wallet = %delta.leader_proxy_wallet,
         relationship_count = relationships.len(),
-        "Found active relationships"
+        "Processing delta for active relationships"
     );
 
     // Get leader wallet address

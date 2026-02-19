@@ -11,9 +11,9 @@ mod handler;
 mod resolved;
 mod ws_client;
 
-use clob::{ClobWsClient, WsConfig};
+use clob::ClobWsClient;
 use futures::StreamExt;
-use redis::aio::MultiplexedConnection;
+use redis::Value;
 use redis::Client as RedisClient;
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use std::time::Duration;
 use tokio::signal;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, Instant};
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 use tracing_subscriber;
 
 use crate::book_cache::BookCache;
@@ -104,31 +104,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         loop {
             // XREAD BLOCK 1000 STREAMS clob_ws.subscribe_tokens $
-            // Response: [(stream_name, [(id, [(field, value), ...])])]; value is String.
-            let result: Result<Vec<(String, Vec<(String, Vec<(String, String)>)>)>, _> =
-                redis::cmd("XREAD")
-                    .arg("BLOCK")
-                    .arg(1000)
-                    .arg("STREAMS")
-                    .arg(SUBSCRIBE_TOKENS_STREAM)
-                    .arg("$")
-                    .query_async(&mut conn)
-                    .await;
+            // Redis returns: [ [stream_name, [ [id, [f1, v1, f2, v2, ...]], ... ] ] ] (flat field-value list).
+            let result: Result<Vec<Value>, _> = redis::cmd("XREAD")
+                .arg("BLOCK")
+                .arg(1000)
+                .arg("STREAMS")
+                .arg(SUBSCRIBE_TOKENS_STREAM)
+                .arg("$")
+                .query_async(&mut conn)
+                .await;
             match result {
-                Ok(streams) => {
-                    for (_stream_name, entries) in streams {
-                        for (_id, fields) in entries {
-                            for (key, value) in fields {
-                                if key == "token_ids" {
-                                    match serde_json::from_str::<Vec<String>>(value.as_str()) {
-                                        Ok(ids) if !ids.is_empty() => {
-                                            if tx_subscribe.send(ids).is_err() {
-                                                return;
+                Ok(bulk) => {
+                    // bulk = [ [stream_name, entries], ... ]; entries = [ [id, flat_fields], ... ]; flat_fields = [k1, v1, k2, v2, ...]
+                    let stream_pair = match bulk.first() {
+                        Some(Value::Bulk(pair)) if pair.len() >= 2 => pair,
+                        _ => continue,
+                    };
+                    let entries = match stream_pair.get(1) {
+                        Some(Value::Bulk(entries)) => entries,
+                        _ => continue,
+                    };
+                    for entry in entries {
+                        let flat_fields = match entry {
+                            Value::Bulk(arr) if arr.len() >= 2 => match &arr[1] {
+                                Value::Bulk(fields) => fields,
+                                _ => continue,
+                            },
+                            _ => continue,
+                        };
+                        for chunk in flat_fields.chunks(2) {
+                            if chunk.len() != 2 {
+                                continue;
+                            }
+                            if let (Value::Data(k), Value::Data(v)) = (&chunk[0], &chunk[1]) {
+                                if k == b"token_ids" {
+                                    if let Ok(s) = std::str::from_utf8(v) {
+                                        match serde_json::from_str::<Vec<String>>(s) {
+                                            Ok(ids) if !ids.is_empty() => {
+                                                if tx_subscribe.send(ids).is_err() {
+                                                    return;
+                                                }
                                             }
-                                        }
-                                        Ok(_) => {}
-                                        Err(e) => {
-                                            warn!("Subscribe-tokens: invalid token_ids JSON: {}", e);
+                                            Ok(_) => {}
+                                            Err(e) => {
+                                                warn!("Subscribe-tokens: invalid token_ids JSON: {}", e);
+                                            }
                                         }
                                     }
                                 }
@@ -186,11 +206,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
 
-                // Refresh subscription list occasionally (e.g. after restart); primary subscription is on-demand via stream
+                // Refresh subscription list occasionally; run get_active_tokens in background so we never block the message loop (query can take 29+ s).
                 let refresh_secs = 60u64;
                 let mut refresh_interval = tokio::time::interval(Duration::from_secs(refresh_secs));
                 refresh_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 refresh_interval.tick().await; // fire immediately is a "just connected" tick, skip it
+                let (tx_refresh, mut rx_refresh) = mpsc::unbounded_channel::<Result<Vec<String>, sqlx::Error>>();
 
                 // Get message stream
                 let mut stream = match client.message_stream() {
@@ -248,9 +269,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
 
-                        // Periodically refresh token list and re-subscribe if needed (e.g. after restart)
+                        // Tick: spawn get_active_tokens in background (do not block message loop)
                         _ = refresh_interval.tick() => {
-                            match get_active_tokens(&db_clone).await {
+                            let db = db_clone.clone();
+                            let tx = tx_refresh.clone();
+                            tokio::spawn(async move {
+                                let res = get_active_tokens(&db).await;
+                                let _ = tx.send(res);
+                            });
+                        }
+
+                        // Refresh result from background task: re-subscribe if token set changed
+                        Some(token_result) = rx_refresh.recv() => {
+                            match token_result {
                                 Ok(new_tokens) if !new_tokens.is_empty() => {
                                     let new_set: std::collections::HashSet<_> = new_tokens.iter().cloned().collect();
                                     let old_set: std::collections::HashSet<_> = subscribed_tokens.iter().cloned().collect();
@@ -341,19 +372,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 /// Get list of active token IDs to subscribe to.
 ///
-/// Includes:
-/// - Tokens from leader deltas (leaders we copy in active relationships)
-/// - Tokens from rebalance_plan targets (so books are ready when execution_engine consumes plans)
-/// - Tokens in follower positions (balance > 0) for active relationships
-/// - Tokens in open orders (ACCEPTED / PARTIALLY_FILLED) for active relationships
+/// Union of tokens from: leader_deltas (payload->deltas), rebalance_plans (payload->targets),
+/// positions (balance > 0), and open orders. Table size is bounded by reconciler prune
+/// (leader_deltas and rebalance_plans retention).
 async fn get_active_tokens(db: &PgPool) -> Result<Vec<String>, sqlx::Error> {
     let tokens: Vec<String> = sqlx::query_scalar(
         r#"
         SELECT DISTINCT token_id FROM (
           SELECT (elem->>'token_id')::text AS token_id
-          FROM leader_deltas ld
-          INNER JOIN copy_relationships cr ON cr.leader_id = ld.leader_id AND cr.status = 'ACTIVE'
+          FROM copy_relationships cr
+          INNER JOIN leader_deltas ld ON ld.leader_id = cr.leader_id
           CROSS JOIN LATERAL jsonb_array_elements(ld.payload->'deltas') AS elem
+          WHERE cr.status = 'ACTIVE'
           UNION
           SELECT (t->>'token_id')::text AS token_id
           FROM rebalance_plans rp

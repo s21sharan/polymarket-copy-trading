@@ -13,6 +13,9 @@ pub const DEFAULT_MAX_SLIPPAGE_BPS: u32 = 75;
 /// Default book stale threshold in milliseconds.
 pub const DEFAULT_BOOK_STALE_MS: u64 = 1200;
 
+/// Default initial wait after requesting token subscriptions, so clob_ws can subscribe and receive first book updates.
+pub const DEFAULT_BOOK_INITIAL_WAIT_MS: u64 = 2000;
+
 /// Configuration for the Execution Engine service.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -33,6 +36,9 @@ pub struct Config {
 
     /// Book stale threshold in milliseconds.
     pub book_stale_ms: u64,
+
+    /// Initial wait (ms) after pushing subscribe_tokens, before reading books (gives clob_ws time to subscribe and receive first updates).
+    pub book_initial_wait_ms: u64,
 }
 
 impl Config {
@@ -47,6 +53,7 @@ impl Config {
     /// - `READ_BLOCK_MS`: Block time for XREADGROUP (default: 5000)
     /// - `MAX_SLIPPAGE_BPS`: Default slippage in basis points (default: 75)
     /// - `BOOK_STALE_MS`: Book stale threshold in milliseconds (default: 1200)
+    /// - `BOOK_INITIAL_WAIT_MS`: Wait after requesting token subscriptions before reading books (default: 2000)
     pub fn from_env() -> Result<Self> {
         let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| ExecutionEngineError::Config("DATABASE_URL is required".to_string()))?;
@@ -75,6 +82,11 @@ impl Config {
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_BOOK_STALE_MS);
 
+        let book_initial_wait_ms = env::var("BOOK_INITIAL_WAIT_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_BOOK_INITIAL_WAIT_MS);
+
         Ok(Self {
             database_url,
             redis_url,
@@ -82,6 +94,7 @@ impl Config {
             read_block_ms,
             max_slippage_bps,
             book_stale_ms,
+            book_initial_wait_ms,
         })
     }
 }

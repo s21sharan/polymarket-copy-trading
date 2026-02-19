@@ -5,7 +5,7 @@ use rust_decimal::Decimal;
 use uuid::Uuid;
 
 use crate::error::{ExecutionEngineError, Result};
-use crate::types::{BookCache, OrderIntentV1, OrderSide, OrderType};
+use crate::types::{BookCache, OrderIntentV1, OrderSide};
 
 /// Generate an order intent from a rebalance plan target.
 ///

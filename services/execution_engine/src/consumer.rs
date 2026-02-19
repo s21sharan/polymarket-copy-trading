@@ -4,7 +4,9 @@
 
 use sqlx::PgPool;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::broadcast;
+use tokio::time::sleep;
 
 use crate::config::Config;
 use crate::db::{compute_exposure_from_rows, get_follower_position_rows, get_risk_limits};
@@ -15,11 +17,11 @@ use crate::risk_checker::{check_risk_for_target, PrecomputedExposure};
 use portfolio::Outcome;
 use std::collections::HashMap;
 use rust_decimal::Decimal;
-use std::str::FromStr;
 use uuid::Uuid;
 
 /// Target position item from RebalancePlanV1 (parsed from JSON).
 #[derive(Debug, Clone, serde::Deserialize)]
+#[allow(dead_code)]
 struct TargetPositionItem {
     token_id: String,
     market_id: String,
@@ -34,6 +36,7 @@ struct TargetPositionItem {
 
 /// RebalancePlanV1 message (parsed from JSON).
 #[derive(Debug, Clone, serde::Deserialize)]
+#[allow(dead_code)]
 struct RebalancePlanV1 {
     schema: String,
     plan_id: String,
@@ -216,6 +219,30 @@ async fn process_plan(
         current_total_exposure,
     };
 
+    // Request book subscription before we look for books (order of ops: we push → clob_ws subscribes → we poll).
+    // So books have a chance to appear by the time we hit get_book_cache below.
+    let token_ids: Vec<String> = plan
+        .targets
+        .iter()
+        .map(|t| t.token_id.clone())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if let Err(e) = redis_ops::push_subscribe_tokens(redis_conn, &token_ids).await {
+        tracing::warn!(error = %e, "Failed to push subscribe_tokens for plan");
+    }
+
+    // Give clob_ws time to receive the token list, subscribe in batches (25 per chunk), and for
+    // Polymarket to send first book updates. Without this, we check get_book_cache immediately
+    // and all targets show missing_book because no books are in Redis yet.
+    if config.book_initial_wait_ms > 0 && !token_ids.is_empty() {
+        tracing::debug!(
+            token_count = token_ids.len(),
+            wait_ms = config.book_initial_wait_ms,
+            "Waiting for books after subscribe_tokens"
+        );
+        sleep(Duration::from_millis(config.book_initial_wait_ms)).await;
+    }
+
     // Process each target (book from clob_ws, resolution from WS market_resolved in Redis)
     for target in &plan.targets {
         // Skip resolved markets (from CLOB WS market_resolved message)
@@ -229,12 +256,24 @@ async fn process_plan(
             continue;
         }
 
-        let book = match redis_ops::get_book_cache(redis_conn, &target.token_id).await? {
+        // We pushed subscribe_tokens above; retry briefly so clob_ws can subscribe and receive first book.
+        const BOOK_WAIT_MS: [u64; 4] = [0, 50, 150, 300];
+        let mut book = None;
+        for wait_ms in BOOK_WAIT_MS {
+            if wait_ms > 0 {
+                sleep(Duration::from_millis(wait_ms)).await;
+            }
+            book = redis_ops::get_book_cache(redis_conn, &target.token_id).await?;
+            if book.is_some() {
+                break;
+            }
+        }
+        let book = match book {
             Some(b) => b,
             None => {
                 tracing::debug!(
                     token_id = %target.token_id,
-                    "Book not in cache yet (clob_ws subscribes on plan publish), skipping target"
+                    "Book not in cache after retries, skipping target"
                 );
                 continue;
             }

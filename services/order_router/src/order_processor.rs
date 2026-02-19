@@ -12,12 +12,10 @@ use crate::db::{
 };
 use crate::error::{Result, OrderRouterError};
 use crate::mock_fill_simulator;
-use crate::redis_ops::{ack_message, publish_order_submit_result, OrderIntentMessage};
+use crate::redis_ops::OrderIntentMessage;
 use crate::typed_data_builder::build_typed_data_for_order;
 use crate::types::{OrderIntentV1, OrderSubmitResultV1, OrderStatus, SignedOrderV1};
-use clob::{OrderType, Side};
 use signer::SignerService;
-use signing::TypedData;
 
 /// Process an order intent: sign with session key, submit to CLOB.
 /// Uses Magic session CLOB credentials when present; otherwise uses the passed-in

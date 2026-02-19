@@ -12,6 +12,9 @@ pub const REBALANCE_PLAN_STREAM: &str = "portfolio.rebalance_plan.v1";
 /// Redis stream for order intents (produced).
 pub const ORDER_INTENT_STREAM: &str = "execution.order_intent.v1";
 
+/// Stream to notify clob_ws to subscribe to token IDs (so books are in cache before we read them).
+pub const SUBSCRIBE_TOKENS_STREAM: &str = "clob_ws.subscribe_tokens";
+
 /// Redis set of token IDs in resolved markets (written by clob_ws from WS market_resolved).
 pub const RESOLVED_TOKEN_IDS_KEY: &str = "resolved_token_ids";
 
@@ -80,6 +83,26 @@ pub async fn is_token_resolved(
         .query_async(conn)
         .await?;
     Ok(b)
+}
+
+/// Push token IDs to clob_ws.subscribe_tokens so clob_ws subscribes before we look for books.
+/// Call this when we receive a plan so order of ops is: we request subscription → then we poll for books.
+pub async fn push_subscribe_tokens(
+    conn: &mut redis::aio::MultiplexedConnection,
+    token_ids: &[String],
+) -> Result<()> {
+    if token_ids.is_empty() {
+        return Ok(());
+    }
+    let payload = serde_json::to_string(token_ids).unwrap_or_default();
+    let _: Option<String> = redis::cmd("XADD")
+        .arg(SUBSCRIBE_TOKENS_STREAM)
+        .arg("*")
+        .arg("token_ids")
+        .arg(&payload)
+        .query_async(conn)
+        .await?;
+    Ok(())
 }
 
 /// Read rebalance plans from the stream using XREADGROUP.
@@ -241,10 +264,12 @@ pub fn book_snapshot_to_cache(snapshot: clob::BookSnapshot) -> BookCache {
 }
 
 /// Get book cache from Redis for a token.
+/// Uses trimmed token_id so the key matches clob_ws writes (asset_id from WS may differ in whitespace).
 pub async fn get_book_cache(
     conn: &mut redis::aio::MultiplexedConnection,
     token_id: &str,
 ) -> Result<Option<BookCache>> {
+    let token_id = token_id.trim();
     let cache_key = format!("book:{}", token_id);
 
     let result: redis::RedisResult<HashMap<String, String>> = redis::cmd("HGETALL")

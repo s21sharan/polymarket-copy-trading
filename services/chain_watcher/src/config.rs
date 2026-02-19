@@ -14,7 +14,8 @@ pub const DEFAULT_CTF_ADDRESS: Address = address!("4D97DCd97eC945f40cF65F87097AC
 pub const DEFAULT_CATCHUP_LOOKBACK: u64 = 1000;
 
 /// Default batch size for catch-up queries.
-pub const DEFAULT_CATCHUP_BATCH_SIZE: u64 = 100;
+/// Kept small to avoid WS message size limit (~64MB) when fetching CTF logs over WebSocket.
+pub const DEFAULT_CATCHUP_BATCH_SIZE: u64 = 50;
 
 /// Default maximum block gap to attempt catch-up; larger gaps skip to current block.
 pub const DEFAULT_MAX_CATCHUP_BLOCKS: u64 = 5_000;
@@ -125,7 +126,7 @@ impl Config {
         let skip_startup_catchup = env::var("SKIP_STARTUP_CATCHUP")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(false);
+            .unwrap_or(true);
 
         Ok(Self {
             polygon_ws_url,
@@ -249,7 +250,7 @@ mod tests {
             assert_eq!(config.catchup_block_lookback, DEFAULT_CATCHUP_LOOKBACK);
             assert_eq!(config.catchup_batch_size, DEFAULT_CATCHUP_BATCH_SIZE);
             assert_eq!(config.polymarket_api_url, DEFAULT_POLYMARKET_API_URL);
-            assert!(!config.skip_startup_catchup);
+            assert!(config.skip_startup_catchup); // default: skip startup catch-up
 
             clear_env_vars();
         }

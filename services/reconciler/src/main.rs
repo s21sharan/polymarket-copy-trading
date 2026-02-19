@@ -105,11 +105,11 @@ async fn main() -> Result<(), ReconcilerError> {
     let reconciler = Reconciler::new(db_source, onchain_source, comparator, emitter);
 
     // Build catchup service
-    let catchup_db = PostgresCatchupDatabase::new(db_pool);
+    let catchup_db = PostgresCatchupDatabase::new(db_pool.clone());
     let catchup = CatchupService::new(catchup_db, rpc_client, ctf_address, &config);
 
-    // Build and run scheduler
-    let scheduler = Scheduler::new(reconciler, catchup, config);
+    // Build and run scheduler (pass pool for prune task)
+    let scheduler = Scheduler::new(reconciler, catchup, db_pool.clone(), config);
 
     info!("Reconciler service initialized, starting scheduler");
 

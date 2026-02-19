@@ -88,9 +88,10 @@ services:
       - POLYGON_WS_URL=${POLYGON_WS_URL}
       - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
       - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
+      # Skip startup catch-up by default (live watcher only). Set SKIP_STARTUP_CATCHUP=false to replay missed blocks.
+      - SKIP_STARTUP_CATCHUP=${SKIP_STARTUP_CATCHUP:-true}
       - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-10}
-      # Alchemy 10k CU/s: use 200 blocks per batch (was 9 for free-tier 10-block limit).
-      - CATCHUP_BATCH_SIZE=${CATCHUP_BATCH_SIZE:-200}
+      - CATCHUP_BATCH_SIZE=${CATCHUP_BATCH_SIZE:-50}
       - CATCHUP_MAX_BLOCKS=${CATCHUP_MAX_BLOCKS:-5000}
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:

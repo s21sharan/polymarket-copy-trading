@@ -6,6 +6,7 @@ use clob::ClobError;
 
 /// Errors that can occur in the CLOB WS service.
 #[derive(Debug, Error)]
+#[allow(dead_code)]
 pub enum ClobWsError {
     #[error("WebSocket error: {0}")]
     WebSocket(#[from] tokio_tungstenite::tungstenite::Error),
