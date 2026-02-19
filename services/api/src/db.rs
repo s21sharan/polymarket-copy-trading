@@ -457,27 +457,62 @@ pub async fn list_relationships_by_follower_wallet(
     let items = rows
         .into_iter()
         .map(|row| {
+            let allocation_usdc: String = row.try_get("allocation_usdc").map_err(|e| {
+                ApiError::Internal(format!("list_relationships: allocation_usdc: {}", e))
+            })?;
+            let max_per_market_usdc: String = row.try_get("max_per_market_usdc").map_err(|e| {
+                ApiError::Internal(format!("list_relationships: max_per_market_usdc: {}", e))
+            })?;
+            let max_total_exposure_usdc: String =
+                row.try_get("max_total_exposure_usdc").map_err(|e| {
+                    ApiError::Internal(format!(
+                        "list_relationships: max_total_exposure_usdc: {}",
+                        e
+                    ))
+                })?;
+            let max_daily_loss_usdc: String = row.try_get("max_daily_loss_usdc").map_err(|e| {
+                ApiError::Internal(format!("list_relationships: max_daily_loss_usdc: {}", e))
+            })?;
             Ok(RelationshipListItem {
-                id: row.get("id"),
-                leader_id: row.get("leader_id"),
-                leader_display_name: row.get("leader_display_name"),
-                leader_proxy_addr: row.get("leader_proxy_addr"),
-                status: row.get("status"),
-                allocation_usdc: Decimal::from_str(&row.get::<String, _>("allocation_usdc"))
+                id: row.try_get("id").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: id: {}", e))
+                })?,
+                leader_id: row.try_get("leader_id").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: leader_id: {}", e))
+                })?,
+                leader_display_name: row.try_get("leader_display_name").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: leader_display_name: {}", e))
+                })?,
+                leader_proxy_addr: row.try_get("leader_proxy_addr").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: leader_proxy_addr: {}", e))
+                })?,
+                status: row.try_get("status").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: status: {}", e))
+                })?,
+                allocation_usdc: Decimal::from_str(&allocation_usdc)
                     .map_err(|e| ApiError::Internal(format!("Invalid allocation_usdc: {}", e)))?,
-                max_per_market_usdc: Decimal::from_str(&row.get::<String, _>("max_per_market_usdc"))
+                max_per_market_usdc: Decimal::from_str(&max_per_market_usdc)
                     .map_err(|e| ApiError::Internal(format!("Invalid max_per_market_usdc: {}", e)))?,
-                max_total_exposure_usdc: Decimal::from_str(
-                    &row.get::<String, _>("max_total_exposure_usdc"),
-                )
-                .map_err(|e| ApiError::Internal(format!("Invalid max_total_exposure_usdc: {}", e)))?,
-                max_daily_loss_usdc: Decimal::from_str(&row.get::<String, _>("max_daily_loss_usdc"))
+                max_total_exposure_usdc: Decimal::from_str(&max_total_exposure_usdc).map_err(
+                    |e| ApiError::Internal(format!("Invalid max_total_exposure_usdc: {}", e)),
+                )?,
+                max_daily_loss_usdc: Decimal::from_str(&max_daily_loss_usdc)
                     .map_err(|e| ApiError::Internal(format!("Invalid max_daily_loss_usdc: {}", e)))?,
-                max_slippage_bps: row.get("max_slippage_bps"),
-                session_key_id: row.get("session_key_id"),
-                session_key_address: row.get("session_key_address"),
-                created_at: row.get("created_at"),
-                updated_at: row.get("updated_at"),
+                max_slippage_bps: row.try_get("max_slippage_bps").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: max_slippage_bps: {}", e))
+                })?,
+                session_key_id: row.try_get("session_key_id").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: session_key_id: {}", e))
+                })?,
+                session_key_address: row.try_get("session_key_address").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: session_key_address: {}", e))
+                })?,
+                created_at: row.try_get("created_at").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: created_at: {}", e))
+                })?,
+                updated_at: row.try_get("updated_at").map_err(|e| {
+                    ApiError::Internal(format!("list_relationships: updated_at: {}", e))
+                })?,
             })
         })
         .collect::<Result<Vec<_>>>()?;

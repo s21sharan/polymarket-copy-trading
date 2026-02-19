@@ -90,12 +90,19 @@ async function apiRequest<T>(
       error = { error: rawText || response.statusText };
       console.error(`API Error (${response.status}): Failed to parse error response:`, e, "Raw text:", rawText.substring(0, 200));
     }
-    const errorMessage =
+    let errorMessage =
       (typeof error?.error === "string" ? error.error : null) ||
       (typeof error?.message === "string" ? error.message : null) ||
       (typeof rawText === "string" && rawText.trim() ? rawText : null) ||
       response.statusText ||
       `API error: ${response.status}`;
+    // If body was empty JSON "{}" or otherwise unhelpful, show a clear message for 5xx
+    if (
+      response.status >= 500 &&
+      (!errorMessage || errorMessage === "{}" || errorMessage === "Internal Server Error")
+    ) {
+      errorMessage = `Server error (${response.status}). Check API service logs (cargo run -p api).`;
+    }
     throw new Error(errorMessage);
   }
 
