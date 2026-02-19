@@ -56,7 +56,7 @@ async fn main() -> anyhow::Result<()> {
         .statement_cache_capacity(0);
     let db_pool = Arc::new(
         PgPoolOptions::new()
-            .max_connections(20)
+            .max_connections(5)
             .acquire_timeout(Duration::from_secs(30))
             .connect_with(connect_options)
             .await?,

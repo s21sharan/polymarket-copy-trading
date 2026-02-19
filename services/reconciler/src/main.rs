@@ -52,7 +52,7 @@ async fn main() -> Result<(), ReconcilerError> {
         .map_err(|e| ReconcilerError::ConfigError(format!("Invalid database URL: {}", e)))?
         .statement_cache_capacity(0);
     let db_pool = PgPoolOptions::new()
-        .max_connections(10)
+        .max_connections(3)
         .connect_with(connect_options)
         .await
         .map_err(|e| ReconcilerError::InternalError(format!("Database connection failed: {}", e)))?;
