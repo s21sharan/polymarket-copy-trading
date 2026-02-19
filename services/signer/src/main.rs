@@ -18,7 +18,7 @@ use tower_http::cors::{Any, CorsLayer};
 use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
-use signer::{SignerService, SignerServiceError};
+use signer::SignerService;
 use signing::{Signer, TypedData};
 
 /// Application state shared across handlers.

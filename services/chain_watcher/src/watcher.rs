@@ -266,6 +266,7 @@ async fn process_leader_transfer(
 
     tracing::info!(
         leader_id = %leader_id,
+        leader_wallet = %wallet_str,
         token_id = %token_id,
         amount = %amount_delta,
         block = block_number,

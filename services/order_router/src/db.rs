@@ -437,6 +437,8 @@ pub async fn update_position(
 ) -> Result<()> {
     // Get follower wallet address
     let wallet_addr = get_follower_wallet_address(pool, relationship_id).await?;
+    // Normalize to lowercase so it matches portfolio_engine / execution_engine reads (they use wallet_addr.to_lowercase()).
+    let owner_addr = wallet_addr.trim().to_lowercase();
 
     // Upsert position (schema uses owner_wallet_addr, not wallet_address)
     sqlx::query(
@@ -447,7 +449,7 @@ pub async fn update_position(
         DO UPDATE SET balance = positions.balance + $3
         "#,
     )
-    .bind(&wallet_addr)
+    .bind(&owner_addr)
     .bind(token_id)
     .bind(delta)
     .execute(pool)

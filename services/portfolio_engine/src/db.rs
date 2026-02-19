@@ -7,7 +7,7 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::error::Result;
-use crate::types::{CopyRelationship, Outcome, PlanReason, PositionWithMarket, RebalancePlanV1};
+use crate::types::{CopyRelationship, Outcome, PositionWithMarket, RebalancePlanV1};
 
 /// Get all active copy relationships for a leader.
 pub async fn get_active_relationships_for_leader(

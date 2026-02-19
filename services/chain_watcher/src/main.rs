@@ -54,20 +54,32 @@ fn is_catchup_recoverable_error(e: &ChainWatcherError) -> bool {
     let ChainWatcherError::Rpc(chain_err) = e else {
         return false;
     };
-    let ChainError::Rpc { code, message } = chain_err else {
-        return false;
-    };
-    let msg = message.to_lowercase();
+    let msg = chain_err.to_string().to_lowercase();
     // Pruned history (e.g. free public nodes)
-    if *code == -32701 || msg.contains("pruned") {
+    if msg.contains("pruned") {
         return true;
     }
-    // Alchemy "Unable to complete request at this time" / rate limit / overload
-    if *code == -32001 || msg.contains("unable to complete request") {
+    // RPC code checks (ChainError::Rpc)
+    if let chain::ChainError::Rpc { code, message } = chain_err {
+        let rpc_msg = message.to_lowercase();
+        if *code == -32701 {
+            return true;
+        }
+        if *code == -32001 || rpc_msg.contains("unable to complete request") {
+            return true;
+        }
+        if rpc_msg.contains("request channel closed") || rpc_msg.contains("shutting down") {
+            return true;
+        }
+    }
+    // WebSocket message size limit (e.g. alloy "Space limit exceeded: Message too long: 67174400 > 67108864")
+    if msg.contains("space limit exceeded") || msg.contains("message too long") {
         return true;
     }
-    // WebSocket / pubsub shutdown (e.g. "Pubsub service request channel closed")
-    if msg.contains("request channel closed") || msg.contains("shutting down") {
+    // Connection drops (e.g. "Connection reset without closing handshake", "close_notify")
+    if msg.contains("connection reset") || msg.contains("close_notify")
+        || msg.contains("without closing handshake")
+    {
         return true;
     }
     false

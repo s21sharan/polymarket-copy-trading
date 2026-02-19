@@ -3,7 +3,6 @@
 use async_trait::async_trait;
 use clob::{ClobError, ClobWsClient, WsConfig, WsConnectionState, WsMessage, WsMessageStream, WsOutgoingMessage};
 use futures::{SinkExt, StreamExt};
-use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio_tungstenite::{connect_async, tungstenite::Message, MaybeTlsStream, WebSocketStream};

@@ -32,6 +32,7 @@ async fn main() -> anyhow::Result<()> {
         consumer_name = %config.consumer_name,
         max_slippage_bps = config.max_slippage_bps,
         book_stale_ms = config.book_stale_ms,
+        book_initial_wait_ms = config.book_initial_wait_ms,
         read_block_ms = config.read_block_ms,
         "Configuration loaded"
     );

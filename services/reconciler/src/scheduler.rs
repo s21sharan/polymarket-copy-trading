@@ -6,6 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use sqlx::PgPool;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::{error, info};
@@ -14,6 +15,7 @@ use crate::catchup::{CatchupDatabase, CatchupService};
 use crate::config::Config;
 use crate::error::Result;
 use crate::position_source::PositionSource;
+use crate::prune;
 use crate::reconciler::{DatabaseSource, PlanEmitterTrait, Reconciler};
 use crate::types::ReconcileReason;
 use chain::RpcClient;
@@ -29,6 +31,7 @@ where
 {
     reconciler: Arc<tokio::sync::Mutex<Reconciler<D, O, E>>>,
     catchup: Arc<CatchupService<CD, R>>,
+    db_pool: PgPool,
     config: Config,
     shutdown_tx: watch::Sender<bool>,
     shutdown_rx: watch::Receiver<bool>,
@@ -46,6 +49,7 @@ where
     pub fn new(
         reconciler: Reconciler<D, O, E>,
         catchup: CatchupService<CD, R>,
+        db_pool: PgPool,
         config: Config,
     ) -> Self {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -53,6 +57,7 @@ where
         Self {
             reconciler: Arc::new(tokio::sync::Mutex::new(reconciler)),
             catchup: Arc::new(catchup),
+            db_pool,
             config,
             shutdown_tx,
             shutdown_rx,
@@ -81,6 +86,7 @@ where
         // Spawn periodic tasks
         let drift_handle = self.spawn_drift_checker();
         let catchup_handle = self.spawn_catchup_checker();
+        let prune_handle = self.spawn_prune_checker();
 
         // Wait for shutdown signal
         info!("Scheduler running, waiting for shutdown signal (Ctrl+C)");
@@ -94,6 +100,11 @@ where
             result = catchup_handle => {
                 if let Err(e) = result {
                     error!(error = %e, "Catchup checker task panicked");
+                }
+            }
+            result = prune_handle => {
+                if let Err(e) = result {
+                    error!(error = %e, "Prune checker task panicked");
                 }
             }
             _ = Self::shutdown_signal() => {
@@ -168,6 +179,53 @@ where
                     _ = shutdown_rx.changed() => {
                         if *shutdown_rx.borrow() {
                             info!("Drift checker received shutdown signal");
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    /// Spawn the periodic DB prune task (retention-based cleanup).
+    fn spawn_prune_checker(&self) -> JoinHandle<()> {
+        let pool = self.db_pool.clone();
+        let prune_config = crate::config::PruneConfig::from(&self.config);
+        let interval_secs = prune_config.prune_interval_secs;
+        let mut shutdown_rx = self.shutdown_rx.clone();
+
+        tokio::spawn(async move {
+            if interval_secs == 0 {
+                info!("Prune disabled (PRUNE_INTERVAL_SECS=0)");
+                return;
+            }
+            let mut interval = tokio::time::interval(Duration::from_secs(interval_secs));
+            interval.tick().await;
+
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {
+                        match prune::run_prune(&pool, &prune_config).await {
+                            Ok(report) => {
+                                if report.leader_deltas_deleted > 0
+                                    || report.rebalance_plans_deleted > 0
+                                {
+                                    info!(
+                                        leader_deltas_deleted = report.leader_deltas_deleted,
+                                        rebalance_plans_deleted = report.rebalance_plans_deleted,
+                                        duration_ms = report.duration_ms,
+                                        "Prune completed"
+                                    );
+                                }
+                            }
+                            Err(e) => {
+                                error!(error = %e, "Prune failed");
+                            }
+                        }
+                    }
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            info!("Prune checker received shutdown signal");
                             break;
                         }
                     }
@@ -296,6 +354,8 @@ mod tests {
     use crate::position_source::MockOnchainSource;
     use crate::reconciler::MockDatabaseSource;
     use rust_decimal_macros::dec;
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
 
     fn make_test_config() -> Config {
         Config {
@@ -311,6 +371,9 @@ mod tests {
             catchup_block_range: 1000,
             max_catchup_blocks: 10000,
             ctf_exchange_address: "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045".to_string(),
+            prune_interval_secs: 0, // disabled in tests
+            leader_deltas_retention_days: 7,
+            rebalance_plans_retention_days: 2,
         }
     }
 
@@ -331,6 +394,13 @@ mod tests {
         let ctf = contracts::normalize_address(&config.ctf_exchange_address).unwrap();
 
         CatchupService::new(db, rpc, ctf, config)
+    }
+
+    /// Lazy pool for tests; no connection until first use. Prune is disabled in tests so never used.
+    fn test_pool() -> PgPool {
+        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "postgres://localhost/test".to_string());
+        let opts = PgConnectOptions::from_str(&url).unwrap().statement_cache_capacity(0);
+        PgPoolOptions::new().max_connections(1).connect_lazy_with(opts).unwrap()
     }
 
     #[test]
@@ -360,7 +430,8 @@ mod tests {
         let reconciler = make_test_reconciler();
         let catchup = make_test_catchup(&config);
 
-        let _scheduler = Scheduler::new(reconciler, catchup, config);
+        let pool = test_pool();
+        let _scheduler = Scheduler::new(reconciler, catchup, pool, config);
         // Just verify it creates without panicking
     }
 
@@ -370,7 +441,8 @@ mod tests {
         let reconciler = make_test_reconciler();
         let catchup = make_test_catchup(&config);
 
-        let scheduler = Scheduler::new(reconciler, catchup, config);
+        let pool = test_pool();
+        let scheduler = Scheduler::new(reconciler, catchup, pool, config);
 
         // Shutdown should be callable
         scheduler.shutdown();
@@ -387,7 +459,8 @@ mod tests {
         let reconciler = make_test_reconciler();
         let catchup = make_test_catchup(&config);
 
-        let scheduler = Scheduler::new(reconciler, catchup, config);
+        let pool = test_pool();
+        let scheduler = Scheduler::new(reconciler, catchup, pool, config);
 
         // Run with immediate shutdown
         let scheduler_clone = scheduler.shutdown_tx.clone();
@@ -413,7 +486,8 @@ mod tests {
         let reconciler = make_test_reconciler();
         let catchup = make_test_catchup(&config);
 
-        let scheduler = Scheduler::new(reconciler, catchup, config);
+        let pool = test_pool();
+        let scheduler = Scheduler::new(reconciler, catchup, pool, config);
         let shutdown_tx = scheduler.shutdown_tx.clone();
 
         let handle = tokio::spawn(async move {
@@ -438,7 +512,8 @@ mod tests {
         let reconciler = make_test_reconciler();
         let catchup = make_test_catchup(&config);
 
-        let scheduler = Scheduler::new(reconciler, catchup, config);
+        let pool = test_pool();
+        let scheduler = Scheduler::new(reconciler, catchup, pool, config);
         let shutdown_tx = scheduler.shutdown_tx.clone();
 
         let handle = tokio::spawn(async move {

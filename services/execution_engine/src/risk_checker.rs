@@ -1,14 +1,13 @@
 //! Risk checker for the Execution Engine service.
 
-use chrono::{NaiveDate, Utc};
+use chrono::Utc;
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::db::{get_current_exposure, get_daily_realized_pnl, get_relationship_status, get_risk_limits, get_session_key_validity, RiskLimits};
+use crate::db::{get_current_exposure, get_daily_realized_pnl, get_relationship_status, get_risk_limits, get_session_key_validity, is_mock_relationship, RiskLimits};
 use crate::error::Result;
-use crate::redis_ops::get_book_cache;
 use crate::types::BookCache;
 use portfolio::{Outcome, PositionDelta};
 use redis::aio::MultiplexedConnection;
@@ -28,7 +27,7 @@ pub struct PrecomputedExposure<'a> {
 /// a single-token price map and querying exposure (legacy; undercounts other positions).
 pub async fn check_risk_for_target(
     db_pool: &PgPool,
-    redis_conn: &mut MultiplexedConnection,
+    _redis_conn: &mut MultiplexedConnection,
     relationship_id: Uuid,
     token_id: &str,
     market_id: &str,
@@ -40,8 +39,11 @@ pub async fn check_risk_for_target(
     // 1. Fetch relationship status
     let relationship_status = get_relationship_status(db_pool, relationship_id).await?;
 
-    // 2. Fetch session key validity
-    let session_key_valid = get_session_key_validity(db_pool, relationship_id).await?;
+    // 2. Fetch session key validity (mock relationships always pass; they don't use real signer)
+    let mut session_key_valid = get_session_key_validity(db_pool, relationship_id).await?;
+    if !session_key_valid && is_mock_relationship(db_pool, relationship_id).await? {
+        session_key_valid = true;
+    }
 
     // 3. Fetch risk limits
     let db_risk_limits = get_risk_limits(db_pool, relationship_id).await?;

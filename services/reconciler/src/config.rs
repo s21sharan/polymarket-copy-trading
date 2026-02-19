@@ -44,6 +44,15 @@ pub struct Config {
 
     /// CTF Exchange contract address.
     pub ctf_exchange_address: String,
+
+    /// How often to run DB retention pruning (seconds). 0 = disabled.
+    pub prune_interval_secs: u64,
+
+    /// Keep leader_deltas rows newer than this many days. 0 = do not prune.
+    pub leader_deltas_retention_days: u32,
+
+    /// Keep rebalance_plans rows newer than this many days. 0 = do not prune.
+    pub rebalance_plans_retention_days: u32,
 }
 
 impl Config {
@@ -124,6 +133,21 @@ impl Config {
             "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E".to_string()
         });
 
+        let prune_interval_secs = env::var("PRUNE_INTERVAL_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(86400); // 24h default
+
+        let leader_deltas_retention_days = env::var("LEADER_DELTAS_RETENTION_DAYS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(7); // enough for get_active_tokens + catchup; cursor holds block position
+
+        let rebalance_plans_retention_days = env::var("REBALANCE_PLANS_RETENTION_DAYS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(2); // plans are consumed quickly; only need recent for token subscription
+
         Ok(Config {
             database_url,
             redis_url,
@@ -137,6 +161,9 @@ impl Config {
             catchup_block_range,
             max_catchup_blocks,
             ctf_exchange_address,
+            prune_interval_secs,
+            leader_deltas_retention_days,
+            rebalance_plans_retention_days,
         })
     }
 }
@@ -156,6 +183,27 @@ impl Default for Config {
             catchup_block_range: 2000,
             max_catchup_blocks: 10000,
             ctf_exchange_address: "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E".to_string(),
+            prune_interval_secs: 86400,
+            leader_deltas_retention_days: 7,
+            rebalance_plans_retention_days: 2,
+        }
+    }
+}
+
+/// Prune configuration (retention days and interval). Used by the prune module.
+#[derive(Debug, Clone)]
+pub struct PruneConfig {
+    pub prune_interval_secs: u64,
+    pub leader_deltas_retention_days: u32,
+    pub rebalance_plans_retention_days: u32,
+}
+
+impl From<&Config> for PruneConfig {
+    fn from(c: &Config) -> Self {
+        Self {
+            prune_interval_secs: c.prune_interval_secs,
+            leader_deltas_retention_days: c.leader_deltas_retention_days,
+            rebalance_plans_retention_days: c.rebalance_plans_retention_days,
         }
     }
 }
@@ -216,6 +264,9 @@ mod tests {
             env::remove_var("CATCHUP_BLOCK_RANGE");
             env::remove_var("MAX_CATCHUP_BLOCKS");
             env::remove_var("CTF_EXCHANGE_ADDRESS");
+            env::remove_var("PRUNE_INTERVAL_SECS");
+            env::remove_var("LEADER_DELTAS_RETENTION_DAYS");
+            env::remove_var("REBALANCE_PLANS_RETENTION_DAYS");
         }
     }
 
@@ -234,6 +285,9 @@ mod tests {
             "CATCHUP_BLOCK_RANGE",
             "MAX_CATCHUP_BLOCKS",
             "CTF_EXCHANGE_ADDRESS",
+            "PRUNE_INTERVAL_SECS",
+            "LEADER_DELTAS_RETENTION_DAYS",
+            "REBALANCE_PLANS_RETENTION_DAYS",
         ]);
 
         set_required_env_vars();
@@ -252,6 +306,9 @@ mod tests {
         assert!(config.startup_resync_enabled);
         assert_eq!(config.catchup_block_range, 2000);
         assert_eq!(config.max_catchup_blocks, 10000);
+        assert_eq!(config.prune_interval_secs, 86400);
+        assert_eq!(config.leader_deltas_retention_days, 7);
+        assert_eq!(config.rebalance_plans_retention_days, 2);
     }
 
     #[test]
@@ -269,6 +326,9 @@ mod tests {
             "CATCHUP_BLOCK_RANGE",
             "MAX_CATCHUP_BLOCKS",
             "CTF_EXCHANGE_ADDRESS",
+            "PRUNE_INTERVAL_SECS",
+            "LEADER_DELTAS_RETENTION_DAYS",
+            "REBALANCE_PLANS_RETENTION_DAYS",
         ]);
 
         set_required_env_vars();
@@ -468,6 +528,9 @@ mod tests {
         assert_eq!(config.catchup_block_range, 2000);
         assert_eq!(config.max_catchup_blocks, 10000);
         assert!(!config.ctf_exchange_address.is_empty());
+        assert_eq!(config.prune_interval_secs, 86400);
+        assert_eq!(config.leader_deltas_retention_days, 7);
+        assert_eq!(config.rebalance_plans_retention_days, 2);
     }
 
     #[test]

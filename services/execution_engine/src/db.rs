@@ -81,7 +81,7 @@ pub async fn get_session_key_validity(
     ))?;
 
     let auth_strategy: String = row.get("auth_strategy");
-    let session_key_required: bool = row.get("session_key_required");
+    let _session_key_required: bool = row.get("session_key_required");
 
     if auth_strategy == "magic_safe" {
         let magic_session_id: Option<Uuid> = row.get("magic_session_id");

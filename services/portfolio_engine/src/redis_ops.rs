@@ -224,10 +224,37 @@ pub async fn ack_message(
 }
 
 /// Publish a rebalance plan to the downstream stream.
+/// Pushes token_ids to clob_ws.subscribe_tokens first so clob_ws can subscribe before
+/// execution_engine consumes the plan (reduces "book not in cache" skips).
 pub async fn publish_rebalance_plan(
     conn: &mut redis::aio::MultiplexedConnection,
     plan: &RebalancePlanV1,
 ) -> Result<String> {
+    // Notify clob_ws to subscribe to these tokens before we publish the plan,
+    // so books have time to appear in Redis before execution_engine reads the plan.
+    let token_ids: Vec<String> = plan
+        .targets
+        .iter()
+        .map(|t| t.token_id.clone())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if !token_ids.is_empty() {
+        let token_payload = serde_json::to_string(&token_ids).unwrap_or_default();
+        if let Err(e) = redis::cmd("XADD")
+            .arg(SUBSCRIBE_TOKENS_STREAM)
+            .arg("*")
+            .arg("token_ids")
+            .arg(&token_payload)
+            .query_async::<_, String>(conn)
+            .await
+        {
+            tracing::warn!(
+                error = %e,
+                "Failed to push token_ids to subscribe stream (clob_ws on-demand books)"
+            );
+        }
+    }
+
     // Use to_stream_json to exclude source_tx_hash and source_log_index
     // to comply with JSON schema (additionalProperties: false)
     let payload = plan.to_stream_json()?;
@@ -248,30 +275,6 @@ pub async fn publish_rebalance_plan(
         relationship_id = %plan.relationship_id,
         "Published rebalance plan"
     );
-
-    // Notify clob_ws to subscribe to these tokens immediately (books on demand for 1.5s p95)
-    let token_ids: Vec<String> = plan
-        .targets
-        .iter()
-        .map(|t| t.token_id.clone())
-        .filter(|id| !id.is_empty())
-        .collect();
-    if !token_ids.is_empty() {
-        let payload = serde_json::to_string(&token_ids).unwrap_or_default();
-        if let Err(e) = redis::cmd("XADD")
-            .arg(SUBSCRIBE_TOKENS_STREAM)
-            .arg("*")
-            .arg("token_ids")
-            .arg(&payload)
-            .query_async::<_, String>(conn)
-            .await
-        {
-            tracing::warn!(
-                error = %e,
-                "Failed to push token_ids to subscribe stream (clob_ws on-demand books)"
-            );
-        }
-    }
 
     Ok(stream_id)
 }

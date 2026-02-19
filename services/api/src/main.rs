@@ -64,7 +64,8 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!("Database connection established");
 
-    // Custom JSON rejection handler to provide better error messages
+    // Custom JSON rejection handler to provide better error messages (used when JSON extractor fails)
+    #[allow(dead_code)]
     async fn handle_json_rejection(err: JsonRejection) -> Response {
         let (status, error_message) = match err {
             JsonRejection::JsonDataError(e) => {

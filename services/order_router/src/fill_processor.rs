@@ -1,7 +1,6 @@
 //! Fill event processing logic for the Order Router.
 
-use chrono::{DateTime, Utc};
-use rust_decimal::Decimal;
+use chrono::DateTime;
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -10,8 +9,7 @@ use crate::db::{
     update_mock_balance, update_order_on_fill, update_position,
 };
 use crate::error::{Result, OrderRouterError};
-use crate::redis_ops::{ack_message, FillEventMessage};
-use crate::types::FillEventV1;
+use crate::redis_ops::FillEventMessage;
 use clob::Side;
 
 /// Process a fill event message.
@@ -32,7 +30,7 @@ pub async fn process_fill_event(
 
     // 1. Lookup order by client_order_id
     let order = get_order_by_client_id(&db, client_order_id).await?;
-    let (order_id, _status, order_size) = order.ok_or_else(|| {
+    let (_order_id, _status, _order_size) = order.ok_or_else(|| {
         OrderRouterError::MissingField(format!("Order {} not found", client_order_id))
     })?;
 

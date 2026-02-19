@@ -61,7 +61,7 @@ services:
       - REDIS_URL=redis://redis-mock:6379
       - API_HOST=0.0.0.0
       - API_PORT=3001
-      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-https://polygon-rpc.com}
+      - POLYGON_RPC_URL=https://polygon-bor-rpc.publicnode.com
       - SESSION_KEY_MODULE_ADDRESS=${SESSION_KEY_MODULE_ADDRESS}
       - SMART_WALLET_CONTRACT_ADDRESS=${SMART_WALLET_CONTRACT_ADDRESS}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
@@ -92,8 +92,9 @@ services:
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis-mock:6379
-      - POLYGON_WS_URL=${POLYGON_WS_URL}
-      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
+      - POLYGON_WS_URL=wss://polygon-bor-rpc.publicnode.com
+      - POLYGON_WS_FALLBACK_URL=${POLYGON_WS_URL:-wss://polygon-bor-rpc.publicnode.com}
+      - POLYGON_RPC_URL=https://polygon-bor-rpc.publicnode.com
       - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
       - SKIP_STARTUP_CATCHUP=${SKIP_STARTUP_CATCHUP:-true}
       - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-10}
@@ -238,7 +239,7 @@ services:
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis-mock:6379
-      - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
+      - POLYGON_RPC_URL=https://polygon-bor-rpc.publicnode.com
       - RECONCILE_INTERVAL_SECS=${RECONCILE_INTERVAL_SECS:-300}
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
