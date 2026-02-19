@@ -7,6 +7,8 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod handlers;
+pub mod leader_quality;
+pub mod onchain_quality;
 pub mod onchain_tx;
 pub mod onchain_verification;
 pub mod types;

@@ -88,6 +88,7 @@ services:
       - POLYGON_WS_URL=${POLYGON_WS_URL}
       - POLYGON_RPC_URL=${POLYGON_RPC_URL:-}
       - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
+      - SKIP_STARTUP_CATCHUP=${SKIP_STARTUP_CATCHUP:-false}
       - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-10}
       # Alchemy 10k CU/s: use 200 blocks per batch (was 9 for free-tier 10-block limit).
       - CATCHUP_BATCH_SIZE=${CATCHUP_BATCH_SIZE:-200}

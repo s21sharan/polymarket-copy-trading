@@ -7,8 +7,11 @@ import {
   activateRelationship,
   getLeaders,
   getOrCreateLeaderByAddress,
+  getLeaderQuality,
   type Leader,
+  type LeaderQualityReport,
 } from "../lib/api";
+import HighFrequencyWarningDialog from "./HighFrequencyWarningDialog";
 
 interface RelationshipSetupProps {
   /** Required: session key must be created and authorized on-chain before creating a relationship. */
@@ -42,6 +45,10 @@ export default function RelationshipSetup({
   const [error, setError] = useState<string>();
   const [pastedLeaderAddress, setPastedLeaderAddress] = useState("");
   const [isResolvingAddress, setIsResolvingAddress] = useState(false);
+  const [hfReport, setHfReport] = useState<LeaderQualityReport | null>(null);
+  const [showHfWarning, setShowHfWarning] = useState(false);
+  const [pendingLeader, setPendingLeader] = useState<Leader | null>(null);
+  const [pendingCreateAfterHfConfirm, setPendingCreateAfterHfConfirm] = useState(false);
 
   useEffect(() => {
     loadLeaders();
@@ -57,19 +64,8 @@ export default function RelationshipSetup({
     }
   };
 
-  const handleCreateRelationship = async () => {
-    if (!safeAddress) {
-      setError("Wallet not connected");
-      return;
-    }
-    if (!sessionKeyId) {
-      setError("Session key is required. Create and authorize a session key first.");
-      return;
-    }
-    if (!selectedLeaderId) {
-      setError("Please select a leader");
-      return;
-    }
+  const doCreateRelationship = async () => {
+    if (!safeAddress || !sessionKeyId || !selectedLeaderId) return;
     setIsCreating(true);
     setError(undefined);
     try {
@@ -92,7 +88,45 @@ export default function RelationshipSetup({
     }
   };
 
+  const handleCreateRelationship = async () => {
+    if (!safeAddress) {
+      setError("Wallet not connected");
+      return;
+    }
+    if (!sessionKeyId) {
+      setError("Session key is required. Create and authorize a session key first.");
+      return;
+    }
+    if (!selectedLeaderId) {
+      setError("Please select a leader");
+      return;
+    }
+    setIsCreating(true);
+    setError(undefined);
+    try {
+      const report = await getLeaderQuality(selectedLeaderId);
+      if (report.high_frequency) {
+        setHfReport(report);
+        setPendingCreateAfterHfConfirm(true);
+        setShowHfWarning(true);
+        return;
+      }
+    } catch {
+      // If quality check fails (e.g. no deltas yet), proceed without warning
+    } finally {
+      setIsCreating(false);
+    }
+    await doCreateRelationship();
+  };
+
   const canCreateRelationship = Boolean(sessionKeyId && sessionKeyAuthorized && selectedLeaderId);
+
+  const acceptLeader = async (leader: Leader) => {
+    setSelectedLeaderId(leader.id);
+    setPastedLeaderAddress("");
+    setPendingLeader(null);
+    await loadLeaders();
+  };
 
   const handleUsePastedAddress = async () => {
     const addr = pastedLeaderAddress.trim();
@@ -104,9 +138,19 @@ export default function RelationshipSetup({
     setError(undefined);
     try {
       const leader = await getOrCreateLeaderByAddress(addr);
-      setSelectedLeaderId(leader.id);
-      setPastedLeaderAddress("");
-      await loadLeaders();
+      // Check leader quality for high-frequency trading
+      try {
+        const report = await getLeaderQuality(leader.id);
+        if (report.high_frequency) {
+          setHfReport(report);
+          setPendingLeader(leader);
+          setShowHfWarning(true);
+          return; // Wait for user decision
+        }
+      } catch {
+        // If quality check fails (e.g. no deltas yet), proceed without warning
+      }
+      await acceptLeader(leader);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to add leader by address");
     } finally {
@@ -176,7 +220,7 @@ export default function RelationshipSetup({
             disabled={isCreating || isActivating || isResolvingAddress || !pastedLeaderAddress.trim()}
             className="h-11 px-4 rounded-lg border border-[#404040] text-[#fafafa] text-sm font-medium hover:bg-[#262626] whitespace-nowrap disabled:opacity-50 disabled:pointer-events-none"
           >
-            {isResolvingAddress ? "Adding…" : "Use this address"}
+            {isResolvingAddress ? "Checking…" : "Check this address"}
           </button>
         </div>
         <p className="text-[#737373] text-xs mt-1">
@@ -242,6 +286,31 @@ export default function RelationshipSetup({
       )}
       {!sessionKeyId && (
         <p className="text-[#737373] text-xs">Create and authorize a session key in the steps above first.</p>
+      )}
+
+      {hfReport && (
+        <HighFrequencyWarningDialog
+          open={showHfWarning}
+          report={hfReport}
+          onCancel={() => {
+            setShowHfWarning(false);
+            setPendingLeader(null);
+            setHfReport(null);
+            setIsResolvingAddress(false);
+          }}
+          onCopyAnyway={async () => {
+            setShowHfWarning(false);
+            setHfReport(null);
+            if (pendingCreateAfterHfConfirm) {
+              setPendingCreateAfterHfConfirm(false);
+              await doCreateRelationship();
+            } else if (pendingLeader) {
+              await acceptLeader(pendingLeader);
+              setPendingLeader(null);
+            }
+            setIsResolvingAddress(false);
+          }}
+        />
       )}
     </section>
   );

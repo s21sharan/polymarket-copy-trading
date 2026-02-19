@@ -75,13 +75,13 @@ async function apiRequest<T>(
         // Plain text error response
         error = { error: rawText || response.statusText };
       }
-      // Log the full response for debugging
-      console.error(`API Error (${response.status}) from ${API_BASE_URL}${endpoint}:`, {
-        status: response.status,
-        statusText: response.statusText,
-        error: error,
-        rawResponse: rawText.substring(0, 500), // First 500 chars
-      });
+      // Log the full response for debugging (include message so it's visible when object is collapsed)
+      const msg = error?.error ?? error?.message ?? (rawText || response.statusText);
+      console.error(
+        `API Error (${response.status}) from ${API_BASE_URL}${endpoint}:`,
+        msg,
+        { status: response.status, statusText: response.statusText, error, rawResponse: rawText.substring(0, 500) }
+      );
     } catch (e) {
       // If we already threw a helpful error about API not running, re-throw it
       if (e instanceof Error && e.message.includes('API service is not running')) {
@@ -90,8 +90,13 @@ async function apiRequest<T>(
       error = { error: rawText || response.statusText };
       console.error(`API Error (${response.status}): Failed to parse error response:`, e, "Raw text:", rawText.substring(0, 200));
     }
-    const errorMessage = error.error || error.message || rawText || response.statusText;
-    throw new Error(errorMessage || `API error: ${response.status}`);
+    const errorMessage =
+      (typeof error?.error === "string" ? error.error : null) ||
+      (typeof error?.message === "string" ? error.message : null) ||
+      (typeof rawText === "string" && rawText.trim() ? rawText : null) ||
+      response.statusText ||
+      `API error: ${response.status}`;
+    throw new Error(errorMessage);
   }
 
   return response.json();
@@ -315,6 +320,24 @@ export interface LeaderDelta {
 
 export async function getLeaderDeltas(leaderId: string): Promise<LeaderDelta[]> {
   return apiRequest<LeaderDelta[]>(`/leaders/${leaderId}/deltas`);
+}
+
+/** Leader quality / high-frequency trading detection report. */
+export interface LeaderQualityReport {
+  leader_id: string;
+  has_sufficient_data: boolean;
+  high_frequency: boolean;
+  max_trades_per_hour: number;
+  trades_in_24h: number;
+  median_interval_secs: number | null;
+  burst_window_count: number;
+  data_points: number;
+  exceeded_thresholds: string[];
+}
+
+/** Get leader quality report (high-frequency trading detection). */
+export async function getLeaderQuality(leaderId: string): Promise<LeaderQualityReport> {
+  return apiRequest<LeaderQualityReport>(`/leaders/${leaderId}/quality`);
 }
 
 /** Check if a wallet exists (for determining if user is new or existing). */

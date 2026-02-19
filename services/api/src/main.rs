@@ -13,6 +13,7 @@ use axum::{
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::signal;
 use tower::ServiceBuilder;
@@ -55,7 +56,8 @@ async fn main() -> anyhow::Result<()> {
         .statement_cache_capacity(0);
     let db_pool = Arc::new(
         PgPoolOptions::new()
-            .max_connections(10)
+            .max_connections(20)
+            .acquire_timeout(Duration::from_secs(30))
             .connect_with(connect_options)
             .await?,
     );
@@ -95,6 +97,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/leaders", get(handlers::get_leaders))
         .route("/leaders/by-address", post(handlers::get_or_create_leader_by_address))
         .route("/leaders/:id/deltas", get(handlers::get_leader_deltas))
+        .route("/leaders/:id/quality", get(handlers::get_leader_quality))
         .route("/copy", get(handlers::list_relationships).post(handlers::create_relationship))
         .route("/copy/:id/activate", post(handlers::activate_relationship))
         .route("/copy/:id/pause", post(handlers::pause_relationship))

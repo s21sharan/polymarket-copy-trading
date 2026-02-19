@@ -1341,6 +1341,35 @@ pub async fn get_leader_deltas(
     Ok(deltas)
 }
 
+/// Get leader delta timestamps only (lightweight, for quality analysis).
+pub async fn get_leader_delta_timestamps(
+    pool: &PgPool,
+    leader_id: Uuid,
+) -> Result<Vec<chrono::DateTime<Utc>>> {
+    // Verify leader exists first
+    let _ = get_leader_by_id(pool, leader_id).await?;
+
+    let rows = sqlx::query(
+        r#"
+        SELECT observed_at
+        FROM leader_deltas
+        WHERE leader_id = $1
+        ORDER BY observed_at DESC
+        LIMIT 500
+        "#,
+    )
+    .bind(leader_id)
+    .fetch_all(pool)
+    .await?;
+
+    let timestamps = rows
+        .into_iter()
+        .map(|row| row.get("observed_at"))
+        .collect();
+
+    Ok(timestamps)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
