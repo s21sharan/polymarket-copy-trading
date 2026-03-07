@@ -114,6 +114,7 @@ pub fn compute_rebalance_plan(
         .collect();
 
     // Build the plan
+    let source_token_id = leader_delta.deltas.first().map(|d| d.token_id.clone());
     let plan = RebalancePlanV1::new(
         relationship.id,
         relationship.leader_id,
@@ -123,6 +124,7 @@ pub fn compute_rebalance_plan(
         PlanReason::LeaderDelta,
         Some(leader_delta.tx_hash.clone()),
         Some(leader_delta.log_index),
+        source_token_id,
     );
 
     Ok(Some(plan))

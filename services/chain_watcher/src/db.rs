@@ -68,7 +68,7 @@ pub async fn set_catchup_cursor(pool: &PgPool, block_number: u64) -> Result<()> 
     Ok(())
 }
 
-/// Check if a delta has already been processed (for deduplication).
+/// Check if a delta has already been processed (for deduplication by tx_hash + log_index).
 pub async fn is_already_processed(pool: &PgPool, tx_hash: &str, log_index: u64) -> Result<bool> {
     let row = sqlx::query(
         r#"
@@ -87,26 +87,108 @@ pub async fn is_already_processed(pool: &PgPool, tx_hash: &str, log_index: u64) 
     Ok(exists)
 }
 
+/// Check if a delta has already been processed using tx_hash + token_id dedup key.
+/// Used by the Data API poller where log_index is not available.
+pub async fn is_already_processed_by_dedup_key(
+    pool: &PgPool,
+    tx_hash: &str,
+    token_id: &str,
+) -> Result<bool> {
+    let row = sqlx::query(
+        r#"
+        SELECT EXISTS(
+            SELECT 1 FROM leader_deltas
+            WHERE tx_hash = $1
+              AND payload->'deltas'->0->>'token_id' = $2
+        ) as exists
+        "#,
+    )
+    .bind(tx_hash)
+    .bind(token_id)
+    .fetch_one(pool)
+    .await?;
+
+    let exists: bool = row.get("exists");
+    Ok(exists)
+}
+
+/// Get the poll cursor (last seen timestamp) for a leader.
+pub async fn get_poll_cursor(pool: &PgPool, leader_id: Uuid) -> Result<Option<i64>> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        r#"
+        SELECT last_seen_timestamp FROM leader_poll_cursors
+        WHERE leader_id = $1
+        "#,
+    )
+    .bind(leader_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(row.map(|(ts,)| ts))
+}
+
+/// Set the poll cursor for a leader (upsert).
+pub async fn set_poll_cursor(pool: &PgPool, leader_id: Uuid, timestamp: i64) -> Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO leader_poll_cursors (leader_id, last_seen_timestamp, updated_at)
+        VALUES ($1, $2, now())
+        ON CONFLICT (leader_id) DO UPDATE SET
+            last_seen_timestamp = GREATEST(leader_poll_cursors.last_seen_timestamp, $2),
+            updated_at = now()
+        "#,
+    )
+    .bind(leader_id)
+    .bind(timestamp)
+    .execute(pool)
+    .await?;
+
+    Ok(())
+}
+
 /// Persist a leader delta to the database.
 /// Uses ON CONFLICT DO NOTHING for idempotency.
 /// Returns true if inserted, false if already exists.
+///
+/// For Data API deltas: uses (tx_hash, token_id) for dedup (token_id from first delta).
+/// For legacy chain deltas: uses (tx_hash, log_index) when token_id is None.
 pub async fn persist_leader_delta(pool: &PgPool, delta: &LeaderDeltaV1) -> Result<bool> {
     let payload = serde_json::to_value(delta)?;
 
-    let result = sqlx::query(
-        r#"
-        INSERT INTO leader_deltas (leader_id, block_number, tx_hash, log_index, payload)
-        VALUES ($1, $2, $3, $4, $5)
-        ON CONFLICT (tx_hash, log_index) DO NOTHING
-        "#,
-    )
-    .bind(delta.leader_id)
-    .bind(delta.block_number as i64)
-    .bind(&delta.tx_hash)
-    .bind(delta.log_index as i32)
-    .bind(&payload)
-    .execute(pool)
-    .await?;
+    let token_id = delta.deltas.first().map(|d| d.token_id.as_str());
+
+    let result = if let Some(tid) = token_id {
+        sqlx::query(
+            r#"
+            INSERT INTO leader_deltas (leader_id, block_number, tx_hash, log_index, token_id, payload)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            ON CONFLICT (tx_hash, token_id) WHERE token_id IS NOT NULL DO NOTHING
+            "#,
+        )
+        .bind(delta.leader_id)
+        .bind(delta.block_number as i64)
+        .bind(&delta.tx_hash)
+        .bind(delta.log_index as i32)
+        .bind(tid)
+        .bind(&payload)
+        .execute(pool)
+        .await?
+    } else {
+        sqlx::query(
+            r#"
+            INSERT INTO leader_deltas (leader_id, block_number, tx_hash, log_index, payload)
+            VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (tx_hash, log_index) WHERE token_id IS NULL DO NOTHING
+            "#,
+        )
+        .bind(delta.leader_id)
+        .bind(delta.block_number as i64)
+        .bind(&delta.tx_hash)
+        .bind(delta.log_index as i32)
+        .bind(&payload)
+        .execute(pool)
+        .await?
+    };
 
     Ok(result.rows_affected() > 0)
 }

@@ -2,12 +2,15 @@
 //!
 //! This module provides different sources for fetching position data:
 //! - `DatabasePositionSource`: Reads expected positions from Postgres
-//! - `OnchainPositionSource`: Reads actual positions from Polygon RPC
+//! - `DataApiPositionSource`: Reads actual positions from the Polymarket Data API (free)
+//! - `OnchainPositionSource`: Reads actual positions from Polygon RPC (legacy, costly)
 //! - `MockOnchainSource`: Mock source for testing
 
+mod data_api;
 mod database;
 mod onchain;
 
+pub use data_api::DataApiPositionSource;
 pub use database::DatabasePositionSource;
 pub use onchain::{MockOnchainSource, OnchainPositionSource};
 

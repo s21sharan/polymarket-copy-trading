@@ -92,14 +92,10 @@ services:
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis-mock:6379
-      - POLYGON_WS_URL=wss://polygon-bor-rpc.publicnode.com
-      - POLYGON_WS_FALLBACK_URL=${POLYGON_WS_URL:-wss://polygon-bor-rpc.publicnode.com}
-      - POLYGON_RPC_URL=https://polygon-bor-rpc.publicnode.com
+      - POLYMARKET_DATA_API_URL=${POLYMARKET_DATA_API_URL:-https://data-api.polymarket.com}
       - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
-      - SKIP_STARTUP_CATCHUP=${SKIP_STARTUP_CATCHUP:-true}
-      - CATCHUP_BLOCK_LOOKBACK=${CATCHUP_BLOCK_LOOKBACK:-10}
-      - CATCHUP_BATCH_SIZE=${CATCHUP_BATCH_SIZE:-50}
-      - CATCHUP_MAX_BLOCKS=${CATCHUP_MAX_BLOCKS:-5000}
+      - POLL_INTERVAL_SECS=${POLL_INTERVAL_SECS:-5}
+      - INITIAL_LOOKBACK_SECS=${INITIAL_LOOKBACK_SECS:-86400}
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
       redis-mock:
@@ -239,7 +235,7 @@ services:
     environment:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis-mock:6379
-      - POLYGON_RPC_URL=https://polygon-bor-rpc.publicnode.com
+      - POLYMARKET_DATA_API_URL=${POLYMARKET_DATA_API_URL:-https://data-api.polymarket.com}
       - RECONCILE_INTERVAL_SECS=${RECONCILE_INTERVAL_SECS:-300}
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:

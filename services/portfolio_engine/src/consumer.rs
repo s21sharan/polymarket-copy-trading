@@ -168,11 +168,13 @@ async fn process_delta(
 
     // Process each relationship
     for relationship in &relationships {
-        // Check for duplicate
+        // Check for duplicate (use token_id when available for Data API multi-token tx dedup)
+        let source_token_id = delta.deltas.first().map(|d| d.token_id.as_str());
         if db::is_plan_duplicate(
             db_pool,
             &delta.tx_hash,
             delta.log_index,
+            source_token_id,
             relationship.id,
         )
         .await?

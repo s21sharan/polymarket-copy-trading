@@ -82,6 +82,16 @@ impl LeaderCache {
     pub async fn get_all_addresses(&self) -> Vec<String> {
         self.leaders.read().await.keys().cloned().collect()
     }
+
+    /// Get all leaders as (address, leader_id) pairs for polling.
+    pub async fn get_all_leaders(&self) -> Vec<(String, Uuid)> {
+        self.leaders
+            .read()
+            .await
+            .iter()
+            .map(|(addr, id)| (addr.clone(), *id))
+            .collect()
+    }
 }
 
 /// Spawn a background task to periodically refresh the leader cache.

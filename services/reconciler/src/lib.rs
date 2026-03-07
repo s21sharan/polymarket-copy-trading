@@ -26,7 +26,8 @@ pub use config::Config;
 pub use error::{ReconcilerError, Result};
 pub use plan_emitter::{MockPlanEmitter, PlanEmitter, PlanReason, RebalancePlanV1};
 pub use position_source::{
-    DatabasePositionSource, MockOnchainSource, OnchainPositionSource, PositionSource,
+    DataApiPositionSource, DatabasePositionSource, MockOnchainSource, OnchainPositionSource,
+    PositionSource,
 };
 pub use reconciler::{DatabaseSource, MockDatabaseSource, PlanEmitterTrait, Reconciler};
 pub use scheduler::{Scheduler, SchedulerConfig};

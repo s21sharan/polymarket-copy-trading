@@ -1,7 +1,6 @@
 //! Database operations for the Portfolio Engine service.
 
 use rust_decimal::Decimal;
-use rust_decimal::MathematicalOps;
 use sqlx::{PgPool, Row};
 use std::str::FromStr;
 use uuid::Uuid;
@@ -100,7 +99,7 @@ pub async fn get_positions_for_wallet(
             let balance_str: String = row.get("balance");
             let balance_raw = Decimal::from_str(&balance_str).unwrap_or(Decimal::ZERO);
             let decimals: i32 = row.get("decimals");
-            let divisor = Decimal::from(10i64).powi(decimals as i64);
+            let divisor = Decimal::from(10i64.saturating_pow(decimals.max(0) as u32));
             let balance = balance_raw / divisor;
 
             PositionWithMarket {
@@ -134,29 +133,51 @@ pub async fn get_leader_wallet_address(pool: &PgPool, leader_id: Uuid) -> Result
 }
 
 /// Check if a plan already exists for this delta and relationship.
+/// When source_token_id is Some (Data API), uses (tx_hash, token_id) for dedup.
+/// When source_token_id is None (legacy), uses (tx_hash, log_index) for dedup.
 pub async fn is_plan_duplicate(
     pool: &PgPool,
     tx_hash: &str,
     log_index: u64,
+    source_token_id: Option<&str>,
     relationship_id: Uuid,
 ) -> Result<bool> {
-    let row = sqlx::query(
-        r#"
-        SELECT EXISTS(
-            SELECT 1 FROM rebalance_plans rp
-            WHERE rp.relationship_id = $1
-              AND rp.payload->>'source_tx_hash' = $2
-              AND (rp.payload->>'source_log_index')::bigint = $3
-        ) as exists
-        "#,
-    )
-    .bind(relationship_id)
-    .bind(tx_hash)
-    .bind(log_index as i64)
-    .fetch_one(pool)
-    .await?;
+    let exists: bool = if let Some(token_id) = source_token_id {
+        let row = sqlx::query(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM rebalance_plans rp
+                WHERE rp.relationship_id = $1
+                  AND rp.payload->>'source_tx_hash' = $2
+                  AND rp.payload->>'source_token_id' = $3
+            ) as exists
+            "#,
+        )
+        .bind(relationship_id)
+        .bind(tx_hash)
+        .bind(token_id)
+        .fetch_one(pool)
+        .await?;
+        row.get("exists")
+    } else {
+        let row = sqlx::query(
+            r#"
+            SELECT EXISTS(
+                SELECT 1 FROM rebalance_plans rp
+                WHERE rp.relationship_id = $1
+                  AND rp.payload->>'source_tx_hash' = $2
+                  AND (rp.payload->>'source_log_index')::bigint = $3
+            ) as exists
+            "#,
+        )
+        .bind(relationship_id)
+        .bind(tx_hash)
+        .bind(log_index as i64)
+        .fetch_one(pool)
+        .await?;
+        row.get("exists")
+    };
 
-    let exists: bool = row.get("exists");
     Ok(exists)
 }
 
@@ -302,6 +323,7 @@ mod tests {
             PlanReason::LeaderDelta,
             Some("0xtest".to_string()),
             Some(1),
+            Some("token_test".to_string()),
         );
 
         // Should succeed
@@ -323,6 +345,7 @@ mod tests {
         // Verify tracking fields are in DB payload
         assert_eq!(payload["source_tx_hash"], "0xtest");
         assert_eq!(payload["source_log_index"], 1);
+        assert_eq!(payload["source_token_id"], "token_test");
 
         // Cleanup
         sqlx::query("DELETE FROM rebalance_plans WHERE id = $1")
@@ -339,15 +362,15 @@ mod tests {
 
         let relationship_id = Uuid::new_v4();
         let tx_hash = format!("0x{}", Uuid::new_v4().simple());
-        let log_index = 42u64;
+        let token_id = "token_dup_test";
 
-        // First check - should not exist
-        let exists = is_plan_duplicate(&pool, &tx_hash, log_index, relationship_id)
+        // First check - should not exist (use token_id for Data API dedup)
+        let exists = is_plan_duplicate(&pool, &tx_hash, 0, Some(token_id), relationship_id)
             .await
             .unwrap();
         assert!(!exists);
 
-        // Create a plan with this tx_hash and log_index
+        // Create a plan with this tx_hash and token_id
         let plan = RebalancePlanV1::new(
             relationship_id,
             Uuid::new_v4(),
@@ -356,19 +379,20 @@ mod tests {
             vec![],
             PlanReason::LeaderDelta,
             Some(tx_hash.clone()),
-            Some(log_index),
+            Some(0),
+            Some(token_id.to_string()),
         );
 
         persist_rebalance_plan(&pool, &plan).await.unwrap();
 
-        // Now check - should exist
-        let exists = is_plan_duplicate(&pool, &tx_hash, log_index, relationship_id)
+        // Now check - should exist (token_id-based dedup)
+        let exists = is_plan_duplicate(&pool, &tx_hash, 0, Some(token_id), relationship_id)
             .await
             .unwrap();
         assert!(exists);
 
         // Different relationship - should not exist
-        let exists = is_plan_duplicate(&pool, &tx_hash, log_index, Uuid::new_v4())
+        let exists = is_plan_duplicate(&pool, &tx_hash, 0, Some(token_id), Uuid::new_v4())
             .await
             .unwrap();
         assert!(!exists);

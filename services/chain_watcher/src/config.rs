@@ -1,42 +1,26 @@
-//! Configuration for the Chain Watcher service.
+//! Configuration for the Chain Watcher service (Data API poller mode).
 
-use alloy::primitives::{address, Address};
 use std::env;
 
 use crate::error::{ChainWatcherError, Result};
 
-/// Default Polymarket CTF (Conditional Token Framework) contract address on Polygon.
-/// This is the ERC-1155 token contract where position tokens are minted/transferred.
-/// Note: 0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E is the CTF Exchange (order matching).
-pub const DEFAULT_CTF_ADDRESS: Address = address!("4D97DCd97eC945f40cF65F87097ACe5EA0476045");
+/// Default Polymarket Data API URL (free, public, no auth required).
+pub const DEFAULT_DATA_API_URL: &str = "https://data-api.polymarket.com";
 
-/// Default number of blocks to look back on startup for catch-up.
-pub const DEFAULT_CATCHUP_LOOKBACK: u64 = 1000;
-
-/// Default batch size for catch-up queries.
-/// Kept small to avoid WS message size limit (~64MB) when fetching CTF logs over WebSocket.
-pub const DEFAULT_CATCHUP_BATCH_SIZE: u64 = 50;
-
-/// Default maximum block gap to attempt catch-up; larger gaps skip to current block.
-pub const DEFAULT_MAX_CATCHUP_BLOCKS: u64 = 5_000;
-
-/// Default Polymarket API base URL.
+/// Default Polymarket CLOB API URL (for market metadata lookups).
 pub const DEFAULT_POLYMARKET_API_URL: &str = "https://clob.polymarket.com";
 
-/// Default public Polygon WebSocket RPC fallback.
-pub const DEFAULT_POLYGON_WS_FALLBACK: &str = "wss://polygon-bor-rpc.publicnode.com";
+/// Default poll interval in seconds.
+pub const DEFAULT_POLL_INTERVAL_SECS: u64 = 5;
+
+/// Default lookback in seconds on first startup (24 hours).
+pub const DEFAULT_INITIAL_LOOKBACK_SECS: i64 = 86_400;
 
 /// Configuration for the Chain Watcher service.
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// WebSocket URL for Polygon RPC.
-    pub polygon_ws_url: String,
-
-    /// HTTP RPC URL for Polygon (used for catch-up queries).
-    pub polygon_http_url: Option<String>,
-
-    /// Polymarket CTF Exchange contract address.
-    pub ctf_contract_address: Address,
+    /// Polymarket Data API base URL (free, public).
+    pub data_api_url: String,
 
     /// Postgres connection string (6543 is rewritten to 5432 for PgBouncer compatibility).
     pub database_url: String,
@@ -44,48 +28,31 @@ pub struct Config {
     /// Redis connection URL.
     pub redis_url: String,
 
-    /// Number of blocks to look back on startup for catch-up.
-    pub catchup_block_lookback: u64,
+    /// How often to poll the Data API for each leader (seconds).
+    pub poll_interval_secs: u64,
 
-    /// Maximum number of blocks per catch-up query batch.
-    pub catchup_batch_size: u64,
+    /// How far back to look on first startup when no cursor exists (seconds).
+    pub initial_lookback_secs: i64,
 
-    /// Maximum block gap to attempt catch-up; if gap exceeds this, cursor is advanced to current.
-    pub max_catchup_blocks: u64,
-
-    /// Polymarket API base URL.
+    /// Polymarket API base URL (CLOB, for market metadata).
     pub polymarket_api_url: String,
-
-    /// Fallback WebSocket URL for Polygon RPC (used when primary fails).
-    pub polygon_ws_fallback_url: Option<String>,
-
-    /// If true, skip startup catchup (use for development to save RPC calls).
-    pub skip_startup_catchup: bool,
 }
 
 impl Config {
     /// Load configuration from environment variables.
     ///
     /// Required environment variables:
-    /// - `POLYGON_WS_URL`: WebSocket URL for Polygon RPC
     /// - `DATABASE_URL`: Postgres connection string
     /// - `REDIS_URL`: Redis connection URL
     ///
     /// Optional environment variables:
-    /// - `POLYGON_RPC_URL`: HTTP RPC URL for catch-up queries
-    /// - `POLYMARKET_CTF_ADDRESS`: CTF contract address (default: mainnet)
-    /// - `CATCHUP_BLOCK_LOOKBACK`: Blocks to look back on startup (default: 1000)
-    /// - `CATCHUP_BATCH_SIZE`: Batch size for catch-up queries (default: 100)
-    /// - `CATCHUP_MAX_BLOCKS`: Max gap to replay; larger gaps skip to current (default: 5000)
-    /// - `POLYMARKET_API_URL`: Polymarket API base URL
-    /// - `SKIP_STARTUP_CATCHUP`: If set (e.g. "true"), skip startup catchup (dev only; saves RPC)
+    /// - `POLYMARKET_DATA_API_URL`: Data API base URL (default: https://data-api.polymarket.com)
+    /// - `POLL_INTERVAL_SECS`: Poll interval in seconds (default: 5)
+    /// - `INITIAL_LOOKBACK_SECS`: How far back to look on first start (default: 86400)
+    /// - `POLYMARKET_API_URL`: CLOB API base URL for market metadata
     pub fn from_env() -> Result<Self> {
-        let polygon_ws_url = env::var("POLYGON_WS_URL")
-            .map_err(|_| ChainWatcherError::Config("POLYGON_WS_URL is required".to_string()))?;
-
         let mut database_url = env::var("DATABASE_URL")
             .map_err(|_| ChainWatcherError::Config("DATABASE_URL is required".to_string()))?;
-        // Use session pooler (5432) not transaction pooler (6543) for PgBouncer compatibility
         if database_url.contains(":6543") {
             database_url = database_url.replace(":6543", ":5432");
         }
@@ -93,53 +60,29 @@ impl Config {
         let redis_url = env::var("REDIS_URL")
             .map_err(|_| ChainWatcherError::Config("REDIS_URL is required".to_string()))?;
 
-        let polygon_http_url = env::var("POLYGON_RPC_URL").ok();
+        let data_api_url = env::var("POLYMARKET_DATA_API_URL")
+            .unwrap_or_else(|_| DEFAULT_DATA_API_URL.to_string());
 
-        let ctf_contract_address = env::var("POLYMARKET_CTF_ADDRESS")
+        let poll_interval_secs = env::var("POLL_INTERVAL_SECS")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(DEFAULT_CTF_ADDRESS);
+            .unwrap_or(DEFAULT_POLL_INTERVAL_SECS);
 
-        let catchup_block_lookback = env::var("CATCHUP_BLOCK_LOOKBACK")
+        let initial_lookback_secs = env::var("INITIAL_LOOKBACK_SECS")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(DEFAULT_CATCHUP_LOOKBACK);
-
-        let catchup_batch_size = env::var("CATCHUP_BATCH_SIZE")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(DEFAULT_CATCHUP_BATCH_SIZE);
-
-        let max_catchup_blocks = env::var("CATCHUP_MAX_BLOCKS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(DEFAULT_MAX_CATCHUP_BLOCKS);
+            .unwrap_or(DEFAULT_INITIAL_LOOKBACK_SECS);
 
         let polymarket_api_url = env::var("POLYMARKET_API_URL")
             .unwrap_or_else(|_| DEFAULT_POLYMARKET_API_URL.to_string());
 
-        let polygon_ws_fallback_url = Some(
-            env::var("POLYGON_WS_FALLBACK_URL")
-                .unwrap_or_else(|_| DEFAULT_POLYGON_WS_FALLBACK.to_string()),
-        );
-
-        let skip_startup_catchup = env::var("SKIP_STARTUP_CATCHUP")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(true);
-
         Ok(Self {
-            polygon_ws_url,
-            polygon_http_url,
-            ctf_contract_address,
+            data_api_url,
             database_url,
             redis_url,
-            catchup_block_lookback,
-            catchup_batch_size,
-            max_catchup_blocks,
+            poll_interval_secs,
+            initial_lookback_secs,
             polymarket_api_url,
-            polygon_ws_fallback_url,
-            skip_startup_catchup,
         })
     }
 }
@@ -149,52 +92,22 @@ mod tests {
     use super::*;
     use std::env;
 
-    // SAFETY: These tests manipulate environment variables which is inherently
-    // unsafe in multi-threaded contexts. Tests should be run with --test-threads=1
-    // or these specific tests should be run in isolation.
-
     unsafe fn clear_env_vars() {
         unsafe {
-            env::remove_var("POLYGON_WS_URL");
-            env::remove_var("POLYGON_RPC_URL");
             env::remove_var("DATABASE_URL");
             env::remove_var("REDIS_URL");
-            env::remove_var("POLYMARKET_CTF_ADDRESS");
-            env::remove_var("CATCHUP_BLOCK_LOOKBACK");
-            env::remove_var("CATCHUP_BATCH_SIZE");
+            env::remove_var("POLYMARKET_DATA_API_URL");
+            env::remove_var("POLL_INTERVAL_SECS");
+            env::remove_var("INITIAL_LOOKBACK_SECS");
             env::remove_var("POLYMARKET_API_URL");
         }
     }
 
     #[test]
-    fn test_default_ctf_address() {
-        // Verify the default address is correct (Polymarket CTF Token contract on Polygon)
-        // Note: alloy formats addresses in lowercase
-        assert_eq!(
-            format!("{:?}", DEFAULT_CTF_ADDRESS).to_lowercase(),
-            "0x4d97dcd97ec945f40cf65f87097ace5ea0476045"
-        );
-    }
-
-    // The following tests manipulate environment variables and should be run
-    // with --test-threads=1 to avoid race conditions.
-    // They are marked as #[ignore] for safety in parallel test runs.
-
-    #[test]
-    #[ignore]
-    fn test_config_missing_polygon_ws_url() {
-        unsafe {
-            clear_env_vars();
-            env::set_var("DATABASE_URL", "postgres://localhost/test");
-            env::set_var("REDIS_URL", "redis://localhost");
-
-            let result = Config::from_env();
-            assert!(result.is_err());
-            let err = result.unwrap_err();
-            assert!(err.to_string().contains("POLYGON_WS_URL"));
-
-            clear_env_vars();
-        }
+    fn test_default_constants() {
+        assert_eq!(DEFAULT_DATA_API_URL, "https://data-api.polymarket.com");
+        assert_eq!(DEFAULT_POLL_INTERVAL_SECS, 5);
+        assert_eq!(DEFAULT_INITIAL_LOOKBACK_SECS, 86_400);
     }
 
     #[test]
@@ -202,13 +115,11 @@ mod tests {
     fn test_config_missing_database_url() {
         unsafe {
             clear_env_vars();
-            env::set_var("POLYGON_WS_URL", "wss://polygon.example.com");
             env::set_var("REDIS_URL", "redis://localhost");
 
             let result = Config::from_env();
             assert!(result.is_err());
-            let err = result.unwrap_err();
-            assert!(err.to_string().contains("DATABASE_URL"));
+            assert!(result.unwrap_err().to_string().contains("DATABASE_URL"));
 
             clear_env_vars();
         }
@@ -219,13 +130,11 @@ mod tests {
     fn test_config_missing_redis_url() {
         unsafe {
             clear_env_vars();
-            env::set_var("POLYGON_WS_URL", "wss://polygon.example.com");
             env::set_var("DATABASE_URL", "postgres://localhost/test");
 
             let result = Config::from_env();
             assert!(result.is_err());
-            let err = result.unwrap_err();
-            assert!(err.to_string().contains("REDIS_URL"));
+            assert!(result.unwrap_err().to_string().contains("REDIS_URL"));
 
             clear_env_vars();
         }
@@ -236,21 +145,17 @@ mod tests {
     fn test_config_with_required_vars() {
         unsafe {
             clear_env_vars();
-            env::set_var("POLYGON_WS_URL", "wss://polygon.example.com");
             env::set_var("DATABASE_URL", "postgres://localhost/test");
             env::set_var("REDIS_URL", "redis://localhost");
 
             let config = Config::from_env().unwrap();
 
-            assert_eq!(config.polygon_ws_url, "wss://polygon.example.com");
             assert_eq!(config.database_url, "postgres://localhost/test");
             assert_eq!(config.redis_url, "redis://localhost");
-            assert!(config.polygon_http_url.is_none());
-            assert_eq!(config.ctf_contract_address, DEFAULT_CTF_ADDRESS);
-            assert_eq!(config.catchup_block_lookback, DEFAULT_CATCHUP_LOOKBACK);
-            assert_eq!(config.catchup_batch_size, DEFAULT_CATCHUP_BATCH_SIZE);
+            assert_eq!(config.data_api_url, DEFAULT_DATA_API_URL);
+            assert_eq!(config.poll_interval_secs, DEFAULT_POLL_INTERVAL_SECS);
+            assert_eq!(config.initial_lookback_secs, DEFAULT_INITIAL_LOOKBACK_SECS);
             assert_eq!(config.polymarket_api_url, DEFAULT_POLYMARKET_API_URL);
-            assert!(config.skip_startup_catchup); // default: skip startup catch-up
 
             clear_env_vars();
         }
@@ -258,26 +163,20 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn test_config_with_all_vars() {
+    fn test_config_with_custom_vars() {
         unsafe {
             clear_env_vars();
-            env::set_var("POLYGON_WS_URL", "wss://polygon.example.com");
-            env::set_var("POLYGON_RPC_URL", "https://polygon.example.com");
             env::set_var("DATABASE_URL", "postgres://localhost/test");
             env::set_var("REDIS_URL", "redis://localhost");
-            env::set_var("CATCHUP_BLOCK_LOOKBACK", "500");
-            env::set_var("CATCHUP_BATCH_SIZE", "50");
-            env::set_var("POLYMARKET_API_URL", "https://api.example.com");
+            env::set_var("POLYMARKET_DATA_API_URL", "https://custom-api.example.com");
+            env::set_var("POLL_INTERVAL_SECS", "10");
+            env::set_var("INITIAL_LOOKBACK_SECS", "3600");
 
             let config = Config::from_env().unwrap();
 
-            assert_eq!(
-                config.polygon_http_url,
-                Some("https://polygon.example.com".to_string())
-            );
-            assert_eq!(config.catchup_block_lookback, 500);
-            assert_eq!(config.catchup_batch_size, 50);
-            assert_eq!(config.polymarket_api_url, "https://api.example.com");
+            assert_eq!(config.data_api_url, "https://custom-api.example.com");
+            assert_eq!(config.poll_interval_secs, 10);
+            assert_eq!(config.initial_lookback_secs, 3600);
 
             clear_env_vars();
         }
@@ -285,15 +184,14 @@ mod tests {
 
     #[test]
     #[ignore]
-    fn test_config_skip_startup_catchup() {
+    fn test_config_pgbouncer_port_rewrite() {
         unsafe {
             clear_env_vars();
-            env::set_var("POLYGON_WS_URL", "wss://polygon.example.com");
-            env::set_var("DATABASE_URL", "postgres://localhost/test");
+            env::set_var("DATABASE_URL", "postgres://host:6543/db");
             env::set_var("REDIS_URL", "redis://localhost");
-            env::set_var("SKIP_STARTUP_CATCHUP", "true");
+
             let config = Config::from_env().unwrap();
-            assert!(config.skip_startup_catchup);
+            assert_eq!(config.database_url, "postgres://host:5432/db");
 
             clear_env_vars();
         }

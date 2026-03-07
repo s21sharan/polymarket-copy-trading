@@ -255,7 +255,7 @@ pub async fn publish_rebalance_plan(
         }
     }
 
-    // Use to_stream_json to exclude source_tx_hash and source_log_index
+    // Use to_stream_json to exclude source_tx_hash, source_log_index, source_token_id
     // to comply with JSON schema (additionalProperties: false)
     let payload = plan.to_stream_json()?;
 
@@ -388,6 +388,7 @@ mod tests {
             PlanReason::LeaderDelta,
             Some("0xtest".to_string()), // Should be excluded from stream JSON
             Some(42),
+            Some("token_42".to_string()),
         );
 
         // Verify to_stream_json excludes tracking fields

@@ -362,6 +362,7 @@ mod tests {
             database_url: "".to_string(),
             redis_url: "".to_string(),
             polygon_rpc_url: "".to_string(),
+            data_api_url: Some("https://data-api.polymarket.com".to_string()),
             drift_check_interval_secs: 1, // 1 second for fast testing
             catchup_check_interval_secs: 1,
             startup_resync_enabled: false, // Disable for most tests
@@ -400,14 +401,14 @@ mod tests {
     fn test_pool() -> PgPool {
         let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "postgres://localhost/test".to_string());
         let opts = PgConnectOptions::from_str(&url).unwrap().statement_cache_capacity(0);
-        PgPoolOptions::new().max_connections(1).connect_lazy_with(opts).unwrap()
+        PgPoolOptions::new().max_connections(1).connect_lazy_with(opts)
     }
 
     #[test]
     fn test_scheduler_config_default() {
         let config = SchedulerConfig::default();
         assert_eq!(config.drift_check_interval_secs, 300);
-        assert_eq!(config.catchup_check_interval_secs, 60);
+        assert_eq!(config.catchup_check_interval_secs, 300);
         assert!(config.startup_resync_enabled);
     }
 

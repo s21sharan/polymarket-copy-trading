@@ -182,6 +182,10 @@ pub struct RebalancePlanV1 {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_log_index: Option<u64>,
 
+    /// Source token ID (for Data API dedup when log_index not available).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_token_id: Option<String>,
+
     /// Plan creation timestamp in milliseconds.
     pub created_at_ms: i64,
 }
@@ -197,6 +201,7 @@ impl RebalancePlanV1 {
         reason: PlanReason,
         source_tx_hash: Option<String>,
         source_log_index: Option<u64>,
+        source_token_id: Option<String>,
     ) -> Self {
         Self {
             schema: "RebalancePlanV1".to_string(),
@@ -209,11 +214,12 @@ impl RebalancePlanV1 {
             reason,
             source_tx_hash,
             source_log_index,
+            source_token_id,
             created_at_ms: Utc::now().timestamp_millis(),
         }
     }
 
-    /// Serialize to JSON for Redis stream (excludes source_tx_hash and source_log_index).
+    /// Serialize to JSON for Redis stream (excludes source_tx_hash, source_log_index, source_token_id).
     /// This ensures compliance with the JSON schema which has `additionalProperties: false`.
     pub fn to_stream_json(&self) -> Result<String, serde_json::Error> {
         // Create a JSON value and remove the tracking fields
@@ -221,6 +227,7 @@ impl RebalancePlanV1 {
         if let Some(obj) = value.as_object_mut() {
             obj.remove("source_tx_hash");
             obj.remove("source_log_index");
+            obj.remove("source_token_id");
         }
         serde_json::to_string(&value)
     }
@@ -339,6 +346,7 @@ mod tests {
             PlanReason::LeaderDelta,
             Some("0xabc".to_string()),
             Some(5),
+            Some("token_123".to_string()),
         );
         assert_eq!(plan.schema, "RebalancePlanV1");
         assert_eq!(plan.scale, dec!(0.5));
@@ -379,6 +387,7 @@ mod tests {
             PlanReason::LeaderDelta,
             Some("0x123".to_string()),
             Some(42),
+            Some("pm_token_987".to_string()),
         );
 
         // Test database serialization (includes tracking fields)
@@ -389,6 +398,7 @@ mod tests {
         // Database JSON should include tracking fields
         assert!(db_json.contains("source_tx_hash"));
         assert!(db_json.contains("source_log_index"));
+        assert!(db_json.contains("source_token_id"));
 
         // Test stream serialization (excludes tracking fields for schema compliance)
         let stream_json = plan.to_stream_json().unwrap();
@@ -398,6 +408,7 @@ mod tests {
         // Stream JSON should NOT include tracking fields (schema compliance)
         assert!(!stream_json.contains("source_tx_hash"));
         assert!(!stream_json.contains("source_log_index"));
+        assert!(!stream_json.contains("source_token_id"));
     }
 
     #[test]
@@ -419,6 +430,7 @@ mod tests {
             PlanReason::LeaderDelta,
             None, // No source tracking
             None,
+            None,
         );
 
         let json = serde_json::to_string(&plan).unwrap();
@@ -438,6 +450,7 @@ mod tests {
         // Verify optional fields are NOT present when None
         assert!(value.get("source_tx_hash").is_none());
         assert!(value.get("source_log_index").is_none());
+        assert!(value.get("source_token_id").is_none());
 
         // Verify targets structure
         let targets = value["targets"].as_array().unwrap();

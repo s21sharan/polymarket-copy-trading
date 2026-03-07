@@ -138,6 +138,9 @@ pub struct RebalancePlanV1 {
     /// Source log index (for tracking).
     pub source_log_index: Option<u64>,
 
+    /// Source token ID (for Data API dedup when log_index not available).
+    pub source_token_id: Option<String>,
+
     /// Plan creation timestamp in milliseconds.
     pub created_at_ms: i64,
 }
@@ -163,6 +166,7 @@ impl RebalancePlanV1 {
             reason,
             source_tx_hash: None,
             source_log_index: None,
+            source_token_id: None,
             created_at_ms: Utc::now().timestamp_millis(),
         }
     }

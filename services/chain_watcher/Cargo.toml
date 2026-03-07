@@ -22,6 +22,4 @@ futures = { workspace = true }
 reqwest = { workspace = true }
 
 # Internal crates
-contracts = { path = "../../crates/contracts" }
-chain = { path = "../../crates/chain" }
 portfolio = { path = "../../crates/portfolio" }

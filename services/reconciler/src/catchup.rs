@@ -178,12 +178,33 @@ where
     max_blocks: u64,
 }
 
+impl<D> CatchupService<D, chain::MockRpcClient>
+where
+    D: CatchupDatabase,
+{
+    /// Create a catchup service that uses the Polymarket Data API instead of RPC.
+    /// The RPC-based catchup is effectively a no-op since the chain_watcher now
+    /// handles catch-up via the Data API.
+    pub fn new_data_api(db: D, _data_api_url: &str, config: &Config) -> Self {
+        let noop_rpc = Arc::new(chain::MockRpcClient::new(0));
+        let ctf_contract = contracts::normalize_address(&config.ctf_exchange_address)
+            .unwrap_or_default();
+        Self {
+            db,
+            rpc: noop_rpc,
+            ctf_contract,
+            block_range: config.catchup_block_range,
+            max_blocks: config.max_catchup_blocks,
+        }
+    }
+}
+
 impl<D, R> CatchupService<D, R>
 where
     D: CatchupDatabase,
     R: RpcClient,
 {
-    /// Create a new catchup service.
+    /// Create a new catchup service with an RPC client.
     pub fn new(db: D, rpc: Arc<R>, ctf_contract: chain::Address, config: &Config) -> Self {
         Self {
             db,
@@ -716,6 +737,7 @@ mod tests {
             database_url: "".to_string(),
             redis_url: "".to_string(),
             polygon_rpc_url: "".to_string(),
+            data_api_url: Some("https://data-api.polymarket.com".to_string()),
             drift_check_interval_secs: 300,
             catchup_check_interval_secs: 60,
             startup_resync_enabled: true,
@@ -725,6 +747,9 @@ mod tests {
             catchup_block_range: 1000,
             max_catchup_blocks: 10000,
             ctf_exchange_address: "0x4D97DCd97eC945f40cF65F87097ACe5EA0476045".to_string(),
+            prune_interval_secs: 86400,
+            leader_deltas_retention_days: 7,
+            rebalance_plans_retention_days: 2,
         }
     }
 

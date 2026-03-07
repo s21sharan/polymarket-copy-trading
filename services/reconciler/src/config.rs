@@ -15,8 +15,11 @@ pub struct Config {
     /// Redis connection URL.
     pub redis_url: String,
 
-    /// Polygon RPC URL.
+    /// Polygon RPC URL (optional, no longer needed with Data API).
     pub polygon_rpc_url: String,
+
+    /// Polymarket Data API URL (free, public, replaces on-chain queries).
+    pub data_api_url: Option<String>,
 
     /// How often to check for drift (in seconds).
     pub drift_check_interval_secs: u64,
@@ -84,9 +87,10 @@ impl Config {
             ReconcilerError::ConfigError("REDIS_URL environment variable is required".into())
         })?;
 
-        let polygon_rpc_url = env::var("POLYGON_RPC_URL").map_err(|_| {
-            ReconcilerError::ConfigError("POLYGON_RPC_URL environment variable is required".into())
-        })?;
+        let polygon_rpc_url = env::var("POLYGON_RPC_URL")
+            .unwrap_or_else(|_| "https://polygon-rpc.com".to_string());
+
+        let data_api_url = env::var("POLYMARKET_DATA_API_URL").ok();
 
         let drift_check_interval_secs = env::var("DRIFT_CHECK_INTERVAL_SECS")
             .ok()
@@ -152,6 +156,7 @@ impl Config {
             database_url,
             redis_url,
             polygon_rpc_url,
+            data_api_url,
             drift_check_interval_secs,
             catchup_check_interval_secs,
             drift_threshold_percent,
@@ -174,6 +179,7 @@ impl Default for Config {
             database_url: "postgresql://localhost/copytrading".to_string(),
             redis_url: "redis://localhost:6379".to_string(),
             polygon_rpc_url: "https://polygon-rpc.com".to_string(),
+            data_api_url: Some("https://data-api.polymarket.com".to_string()),
             drift_check_interval_secs: 300,
             catchup_check_interval_secs: 300,
             drift_threshold_percent: Decimal::from_str("1.0").unwrap(),
@@ -248,7 +254,6 @@ mod tests {
         unsafe {
             env::set_var("DATABASE_URL", "postgres://localhost/test");
             env::set_var("REDIS_URL", "redis://localhost:6379");
-            env::set_var("POLYGON_RPC_URL", "https://polygon-rpc.com");
         }
     }
 
@@ -398,7 +403,7 @@ mod tests {
     }
 
     #[test]
-    fn test_config_missing_polygon_rpc_url() {
+    fn test_config_polygon_rpc_url_optional() {
         let _guard = EnvGuard::new(&["DATABASE_URL", "REDIS_URL", "POLYGON_RPC_URL"]);
 
         // SAFETY: Tests run with --test-threads=1
@@ -408,11 +413,9 @@ mod tests {
             env::remove_var("POLYGON_RPC_URL");
         }
 
-        // Use from_env_no_dotenv to avoid .env file overriding our test setup
-        let result = Config::from_env_no_dotenv();
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(err.to_string().contains("POLYGON_RPC_URL"));
+        // POLYGON_RPC_URL is no longer required (Data API replaces RPC)
+        let config = Config::from_env_no_dotenv().unwrap();
+        assert_eq!(config.polygon_rpc_url, "https://polygon-rpc.com");
     }
 
     #[test]
