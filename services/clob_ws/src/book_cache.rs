@@ -221,6 +221,7 @@ mod tests {
     // ==================== Book State Management Tests ====================
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_process_update_creates_new_book() {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);
@@ -242,6 +243,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_process_update_applies_incremental_changes() {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);
@@ -260,6 +262,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_process_update_removes_levels() {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);
@@ -282,6 +285,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_process_update_sorts_levels() {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);
@@ -304,6 +308,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_get_book_returns_none_for_unknown_token() {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);
@@ -313,6 +318,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_process_update_updates_timestamp() {
         let redis = create_test_redis().await;
         let cache = BookCache::new(redis);

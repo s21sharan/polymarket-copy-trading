@@ -184,7 +184,7 @@ pub struct WsTradeEvent {
     pub size: Decimal,
     /// Side of the taker.
     pub side: Side,
-    /// Timestamp of trade (microseconds since epoch).
+    /// Timestamp of trade (milliseconds since epoch).
     pub timestamp: i64,
 }
 
@@ -196,7 +196,7 @@ impl WsTradeEvent {
 
     /// Get timestamp in milliseconds.
     pub fn timestamp_ms(&self) -> i64 {
-        self.timestamp / 1000
+        self.timestamp
     }
 }
 

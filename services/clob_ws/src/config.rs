@@ -55,11 +55,16 @@ impl Config {
 mod tests {
     use super::*;
     use std::env;
+    use std::sync::Mutex;
+
+    // Serialize env-mutating tests to avoid race conditions with parallel test execution.
+    static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
     // ==================== Configuration Loading Tests ====================
 
     #[test]
     fn test_config_from_env_with_defaults() {
+        let _guard = ENV_MUTEX.lock().unwrap();
         // Save original values
         let original_ws_url = env::var("CLOB_WS_URL").ok();
         let original_ping = env::var("PING_INTERVAL_SECS").ok();
@@ -86,7 +91,7 @@ mod tests {
         assert!(config.ws_config.url.contains("polymarket.com"));
         assert_eq!(config.ws_config.ping_interval_secs, 30);
         assert_eq!(config.ws_config.reconnect_delay_secs, 5);
-        assert_eq!(config.redis_url, "redis://localhost:6379");
+        assert_eq!(config.redis_url, "redis://127.0.0.1:6379");
         assert_eq!(config.database_url, "postgresql://localhost/test");
 
         // Restore original values
@@ -111,6 +116,7 @@ mod tests {
 
     #[test]
     fn test_config_from_env_with_custom_values() {
+        let _guard = ENV_MUTEX.lock().unwrap();
         // Save original values
         let original_ws_url = env::var("CLOB_WS_URL").ok();
         let original_ping = env::var("PING_INTERVAL_SECS").ok();
@@ -165,6 +171,7 @@ mod tests {
 
     #[test]
     fn test_config_from_env_missing_required() {
+        let _guard = ENV_MUTEX.lock().unwrap();
         // Save original values
         let original_redis = env::var("REDIS_URL").ok();
         let original_db = env::var("DATABASE_URL").ok();
@@ -193,6 +200,7 @@ mod tests {
 
     #[test]
     fn test_config_from_env_invalid_numbers() {
+        let _guard = ENV_MUTEX.lock().unwrap();
         // Save original values
         let original_ping = env::var("PING_INTERVAL_SECS").ok();
         let original_redis = env::var("REDIS_URL").ok();

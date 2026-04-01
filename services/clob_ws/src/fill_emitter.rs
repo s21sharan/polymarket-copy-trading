@@ -220,6 +220,7 @@ mod tests {
     // ==================== Fill Event Conversion Tests ====================
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_process_order_update_skips_unfilled_orders() {
         let redis = create_test_redis().await;
         let db = create_test_db().await;
@@ -241,6 +242,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_process_order_update_converts_timestamp() {
         let redis = create_test_redis().await;
         let db = create_test_db().await;
@@ -264,6 +266,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_lookup_client_order_id_uses_cache() {
         let redis = create_test_redis().await;
         let db = create_test_db().await;

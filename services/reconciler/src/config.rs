@@ -219,6 +219,10 @@ mod tests {
     use super::*;
     use rust_decimal_macros::dec;
     use std::env;
+    use std::sync::Mutex;
+
+    // Serialize env-mutating tests to avoid race conditions with parallel test execution.
+    static ENV_MUTEX: Mutex<()> = Mutex::new(());
 
     // Helper to save and restore env vars
     struct EnvGuard {
@@ -277,6 +281,7 @@ mod tests {
 
     #[test]
     fn test_config_from_env_with_defaults() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&[
             "DATABASE_URL",
             "REDIS_URL",
@@ -318,6 +323,7 @@ mod tests {
 
     #[test]
     fn test_config_from_env_with_custom_values() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&[
             "DATABASE_URL",
             "REDIS_URL",
@@ -368,6 +374,7 @@ mod tests {
 
     #[test]
     fn test_config_missing_database_url() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&["DATABASE_URL", "REDIS_URL", "POLYGON_RPC_URL"]);
 
         // SAFETY: Tests run with --test-threads=1
@@ -386,6 +393,7 @@ mod tests {
 
     #[test]
     fn test_config_missing_redis_url() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&["DATABASE_URL", "REDIS_URL", "POLYGON_RPC_URL"]);
 
         // SAFETY: Tests run with --test-threads=1
@@ -404,6 +412,7 @@ mod tests {
 
     #[test]
     fn test_config_polygon_rpc_url_optional() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&["DATABASE_URL", "REDIS_URL", "POLYGON_RPC_URL"]);
 
         // SAFETY: Tests run with --test-threads=1
@@ -420,6 +429,7 @@ mod tests {
 
     #[test]
     fn test_config_invalid_decimal_uses_default() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&[
             "DATABASE_URL",
             "REDIS_URL",
@@ -440,6 +450,7 @@ mod tests {
 
     #[test]
     fn test_config_invalid_u64_uses_default() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&[
             "DATABASE_URL",
             "REDIS_URL",
@@ -460,6 +471,7 @@ mod tests {
 
     #[test]
     fn test_config_startup_resync_variations() {
+        let _env_mutex = ENV_MUTEX.lock().unwrap();
         let _guard = EnvGuard::new(&[
             "DATABASE_URL",
             "REDIS_URL",

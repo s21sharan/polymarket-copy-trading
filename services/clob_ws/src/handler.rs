@@ -179,6 +179,7 @@ mod tests {
     // ==================== Message Routing Tests ====================
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_handle_message_book_update() {
         let handler = create_test_handler().await;
 
@@ -198,6 +199,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_handle_message_order_update() {
         let handler = create_test_handler().await;
 
@@ -219,6 +221,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_handle_message_trade_event() {
         let handler = create_test_handler().await;
 
@@ -238,6 +241,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_handle_message_subscribed() {
         let handler = create_test_handler().await;
 
@@ -251,6 +255,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_handle_message_unsubscribed() {
         let handler = create_test_handler().await;
 
@@ -264,6 +269,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_handle_message_error() {
         let handler = create_test_handler().await;
 
@@ -276,6 +282,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires Redis at localhost:6379"]
     async fn test_handle_message_heartbeat() {
         let handler = create_test_handler().await;
 

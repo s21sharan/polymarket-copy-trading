@@ -6,7 +6,7 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::error::Result;
-use crate::types::{CopyRelationship, Outcome, PositionWithMarket, RebalancePlanV1};
+use crate::types::{CopyRelationship, Outcome, PlanReason, PositionWithMarket, RebalancePlanV1};
 
 /// Get all active copy relationships for a leader.
 pub async fn get_active_relationships_for_leader(
@@ -290,7 +290,7 @@ mod tests {
         dotenv::dotenv().ok();
         let pool = PgPool::connect(&get_direct_database_url()).await.unwrap();
 
-        let exists = is_plan_duplicate(&pool, "0xnonexistent", 999, Uuid::new_v4())
+        let exists = is_plan_duplicate(&pool, "0xnonexistent", 999, None, Uuid::new_v4())
             .await
             .unwrap();
 

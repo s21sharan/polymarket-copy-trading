@@ -337,6 +337,7 @@ async fn test_e2e_order_intent_to_submission_success() {
         &mock_clob,
         message,
         "",
+        "",
     )
     .await;
 
@@ -379,6 +380,7 @@ async fn test_e2e_order_with_sell_side() {
         &mock_clob,
         message,
         "",
+        "",
     )
     .await;
 
@@ -405,6 +407,7 @@ async fn test_e2e_order_with_different_order_types() {
             ctx.signer.clone(),
             &mock_clob,
             message,
+            "",
             "",
         )
         .await;
@@ -437,6 +440,7 @@ async fn test_e2e_order_clob_rejection() {
         &mock_clob,
         message,
         "",
+        "",
     )
     .await;
 
@@ -465,6 +469,7 @@ async fn test_e2e_order_invalid_relationship() {
         ctx.signer.clone(),
         &mock_clob,
         message,
+        "",
         "",
     )
     .await;
@@ -574,6 +579,7 @@ async fn test_e2e_order_expired_session_key() {
         &mock_clob,
         message,
         "",
+        "",
     )
     .await;
 
@@ -620,6 +626,7 @@ async fn test_e2e_order_duplicate_client_order_id() {
         &mock_clob,
         message1,
         "",
+        "",
     )
     .await;
 
@@ -635,6 +642,7 @@ async fn test_e2e_order_duplicate_client_order_id() {
         ctx.signer.clone(),
         &mock_clob,
         message2,
+        "",
         "",
     )
     .await;
@@ -670,6 +678,7 @@ async fn test_e2e_order_invalid_expires_at() {
         &mock_clob,
         message,
         "",
+        "",
     )
     .await;
 
@@ -695,6 +704,7 @@ async fn test_e2e_order_with_zero_size() {
         ctx.signer.clone(),
         &mock_clob,
         message,
+        "",
         "",
     )
     .await;
@@ -722,6 +732,7 @@ async fn test_e2e_order_with_large_size() {
         &mock_clob,
         message,
         "",
+        "",
     )
     .await;
 
@@ -745,6 +756,7 @@ async fn test_e2e_order_with_precise_decimal_price() {
         ctx.signer.clone(),
         &mock_clob,
         message,
+        "",
         "",
     )
     .await;
