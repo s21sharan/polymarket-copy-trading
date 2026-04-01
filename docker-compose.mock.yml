@@ -95,7 +95,7 @@ services:
       - POLYMARKET_DATA_API_URL=${POLYMARKET_DATA_API_URL:-https://data-api.polymarket.com}
       - POLYMARKET_API_URL=${POLYMARKET_API_URL:-https://clob.polymarket.com}
       - POLL_INTERVAL_SECS=${POLL_INTERVAL_SECS:-5}
-      - INITIAL_LOOKBACK_SECS=${INITIAL_LOOKBACK_SECS:-86400}
+      - INITIAL_LOOKBACK_SECS=${INITIAL_LOOKBACK_SECS:-3600}
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
       redis-mock:
