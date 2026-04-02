@@ -14,7 +14,7 @@ pub const DEFAULT_MAX_SLIPPAGE_BPS: u32 = 75;
 pub const DEFAULT_BOOK_STALE_MS: u64 = 1200;
 
 /// Default initial wait after requesting token subscriptions, so clob_ws can subscribe and receive first book updates.
-pub const DEFAULT_BOOK_INITIAL_WAIT_MS: u64 = 2000;
+pub const DEFAULT_BOOK_INITIAL_WAIT_MS: u64 = 8000;
 
 /// Configuration for the Execution Engine service.
 #[derive(Debug, Clone)]

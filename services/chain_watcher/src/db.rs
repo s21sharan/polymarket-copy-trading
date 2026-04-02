@@ -99,7 +99,7 @@ pub async fn is_already_processed_by_dedup_key(
         SELECT EXISTS(
             SELECT 1 FROM leader_deltas
             WHERE tx_hash = $1
-              AND payload->'deltas'->0->>'token_id' = $2
+              AND token_id = $2
         ) as exists
         "#,
     )

@@ -332,13 +332,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         }
 
-                        // Send ping periodically
+                        // Send a real WebSocket Ping frame periodically.
+                        // If the underlying TCP connection is dead the send
+                        // fails immediately, breaking the inner loop and
+                        // triggering a reconnect.  This detects zombie
+                        // connections that never send a Close frame.
                         _ = tokio::time::sleep_until(last_ping + ping_interval) => {
-                            // Ping is handled automatically by tokio-tungstenite
-                            // But we can check connection state
-                            if !client.is_connected() {
-                                warn!("Connection lost, reconnecting...");
-                                break; // Break inner loop to reconnect
+                            if let Err(e) = client.ping().await {
+                                warn!("Ping failed ({}), reconnecting...", e);
+                                break;
                             }
                             last_ping = Instant::now();
                         }

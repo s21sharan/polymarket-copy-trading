@@ -140,6 +140,7 @@ services:
       - REDIS_URL=redis://redis-mock:6379
       - CONSUMER_NAME=execution_engine
       - BOOK_STALE_MS=3600000
+      - BOOK_INITIAL_WAIT_MS=8000
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
       redis-mock:

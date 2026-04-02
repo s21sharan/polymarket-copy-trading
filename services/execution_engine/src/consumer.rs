@@ -231,16 +231,33 @@ async fn process_plan(
         tracing::warn!(error = %e, "Failed to push subscribe_tokens for plan");
     }
 
-    // Give clob_ws time to receive the token list, subscribe in batches (25 per chunk), and for
-    // Polymarket to send first book updates. Without this, we check get_book_cache immediately
-    // and all targets show missing_book because no books are in Redis yet.
+    // Wait for book data only when at least one target token is missing from the cache.
+    // Polls every 500 ms up to book_initial_wait_ms total so previously-seen tokens
+    // (books already cached) incur zero added latency, while brand-new token
+    // subscriptions get enough time for Polymarket WS to deliver the first snapshot.
     if config.book_initial_wait_ms > 0 && !token_ids.is_empty() {
-        tracing::debug!(
-            token_count = token_ids.len(),
-            wait_ms = config.book_initial_wait_ms,
-            "Waiting for books after subscribe_tokens"
-        );
-        sleep(Duration::from_millis(config.book_initial_wait_ms)).await;
+        let poll_ms = 500u64;
+        let mut elapsed_ms = 0u64;
+        loop {
+            let mut any_missing = false;
+            for id in &token_ids {
+                if redis_ops::get_book_cache(redis_conn, id).await?.is_none() {
+                    any_missing = true;
+                    break;
+                }
+            }
+            if !any_missing || elapsed_ms >= config.book_initial_wait_ms {
+                break;
+            }
+            let wait = poll_ms.min(config.book_initial_wait_ms - elapsed_ms);
+            tracing::debug!(
+                elapsed_ms,
+                wait_ms = config.book_initial_wait_ms,
+                "Waiting for book data for new token subscription"
+            );
+            sleep(Duration::from_millis(wait)).await;
+            elapsed_ms += wait;
+        }
     }
 
     // Process each target (book from clob_ws, resolution from WS market_resolved in Redis)
