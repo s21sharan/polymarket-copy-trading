@@ -117,6 +117,7 @@ services:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis-mock:6379
       - CONSUMER_NAME=portfolio_engine
+      - MIN_TRADE_SIZE_USDC=0.01
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
       redis-mock:

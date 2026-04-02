@@ -281,3 +281,44 @@ Frontend dashboard overhaul, test order endpoint, and order processing improveme
 - Test order flow: API → Redis `execution.order_intent.v1` → order_router → CLOB
 - Normal flow: chain_watcher → portfolio_engine → execution_engine → order_router → CLOB
 - Frontend onboarding: Create session key → Authorize on-chain → Create relationship → Activate
+
+## 2026-04-01 – Compact Session
+
+### #CurrentFocus
+Fixed mock stack Docker image staleness, all workspace tests passing, and catchup window tuned to 1 hour.
+
+### #SessionChanges
+- Verified `POST /test/order` pipeline end-to-end: order intent → mock fill → USDC balance update works
+- Rebuilt stale Docker images for order_router, chain_watcher, reconciler (old binaries had old column names/env requirements)
+- Fixed `order_router` fill_processor crash: positions upsert used `wallet_address` instead of `owner_wallet_addr`
+- Fixed chain_watcher crash: old binary required `POLYGON_WS_URL`; new binary uses Data API polling (no WS needed)
+- Fixed reconciler crash: old binary required `POLYGON_RPC_URL` strictly; new binary has default fallback
+- Changed `INITIAL_LOOKBACK_SECS` default from 86400 (24h) to 3600 (1h) in `docker-compose.mock.yml`
+- Fixed `clob` crate: `WsTradeEvent.timestamp_ms()` was dividing by 1000 (ms treated as µs)
+- Fixed `portfolio_engine` tests: added `PlanReason` import, fixed `is_plan_duplicate` call (missing `None` arg)
+- Fixed `execution_engine` tests: added `FromStr` import in test module; added `maths` feature to workspace `rust_decimal`
+- Fixed `order_router` e2e tests: added missing `redis_url` arg to all 12 `process_order_intent` calls
+- Fixed `clob_ws` tests: corrected wrong assertion (`localhost` vs `127.0.0.1`); added `ENV_MUTEX` to serialize env tests; added `#[ignore]` to 16 Redis-dependent tests
+- Fixed `reconciler` tests: added `ENV_MUTEX` to all 8 env-mutating config tests to prevent race conditions
+- Full workspace `cargo test --workspace` now passes (0 failures)
+
+### #NextSteps
+- Run `docker-compose -f docker-compose.mock.yml up -d` to get full mock stack running with new images
+- Verify real leader copy flow by having a watched leader make a trade on Polymarket
+- Check chain_watcher logs for "Detected new activity" when leader trades
+- Monitor `XLEN leader.delta.v1` in Redis (port 6380) to confirm deltas flow through
+
+### #BugsAndTheories
+- Stale Docker images ⇒ always rebuild with `docker-compose build <service>` after code changes; images don't auto-rebuild
+- `fill_processor` crash ⇒ positions table uses `owner_wallet_addr` not `wallet_address`; old binary had wrong column name
+- `chain_watcher` crash ⇒ new code uses Polymarket Data API (not WS); docker-compose.mock.yml correctly omits `POLYGON_WS_URL`
+- `clob_ws` Redis tests ⇒ local Redis not running at port 6379 (Docker Redis is on 6380); marked `#[ignore]`
+- Config test race conditions ⇒ use `static ENV_MUTEX: Mutex<()>` in test module; lock in every env-mutating test
+
+### #Background
+- Mock stack runs via `docker-compose -f docker-compose.mock.yml up -d`; API on port 3002, Redis on port 6380
+- chain_watcher polls Polymarket Data API every 5s (not WebSocket); cursor saved per-leader in DB
+- On restart, catchup window = last saved cursor (fast) or `INITIAL_LOOKBACK_SECS` if no cursor (now 1h)
+- Reconciler skips mock wallets (`is_mock = true`); only non-mock relationships get drift-check
+- Active ACTIVE relationship in DB: `44e2f539-cb7a-4b2e-9507-5223770ead1d` (mock, follower wallet `075fa206`)
+- Session key for that relationship expired 2026-03-20; mock mode bypasses session key validation

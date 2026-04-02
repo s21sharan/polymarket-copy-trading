@@ -60,8 +60,8 @@ pub async fn get_active_relationships_for_leader(
 }
 
 /// Get positions for a wallet with market info.
-/// Balances are returned in human form (raw on-chain value / 10^decimals) so that
-/// scaling and rebalance deltas are in share units, not raw token units.
+/// Balances are already stored in share units by chain_watcher (Data API returns
+/// human-readable amounts), so no decimal conversion is needed.
 pub async fn get_positions_for_wallet(
     pool: &PgPool,
     wallet_addr: &str,
@@ -74,8 +74,7 @@ pub async fn get_positions_for_wallet(
             p.balance::text as balance,
             p.last_block,
             mt.market_id,
-            mt.outcome::text as outcome,
-            mt.decimals
+            mt.outcome::text as outcome
         FROM positions p
         JOIN market_tokens mt ON mt.token_id = p.token_id
         WHERE p.owner_wallet_addr = $1
@@ -97,10 +96,7 @@ pub async fn get_positions_for_wallet(
             };
 
             let balance_str: String = row.get("balance");
-            let balance_raw = Decimal::from_str(&balance_str).unwrap_or(Decimal::ZERO);
-            let decimals: i32 = row.get("decimals");
-            let divisor = Decimal::from(10i64.saturating_pow(decimals.max(0) as u32));
-            let balance = balance_raw / divisor;
+            let balance = Decimal::from_str(&balance_str).unwrap_or(Decimal::ZERO);
 
             PositionWithMarket {
                 owner_wallet_addr: row.get("owner_wallet_addr"),
