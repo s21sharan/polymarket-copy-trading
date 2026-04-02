@@ -399,6 +399,7 @@ export interface MockAccountSummary {
 export interface MockPosition {
   token_id: string;
   market_id: string | null;
+  market_question: string | null;
   outcome: string | null;
   balance: string;
 }

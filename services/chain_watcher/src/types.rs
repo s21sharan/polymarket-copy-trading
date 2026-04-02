@@ -118,6 +118,9 @@ pub struct MarketTokenInfo {
 
     /// Outcome type.
     pub outcome: Outcome,
+
+    /// Human-readable market question (e.g. "Will X happen?").
+    pub question: Option<String>,
 }
 
 #[cfg(test)]

@@ -27,8 +27,7 @@ struct MarketResponse {
     /// Condition ID (market ID).
     condition_id: String,
 
-    /// Market question (kept for API completeness).
-    #[allow(dead_code)]
+    /// Market question (human-readable name).
     question: Option<String>,
 
     /// Tokens in this market.
@@ -126,6 +125,7 @@ impl PolymarketClient {
                             token_id: token_id.to_string(),
                             market_id: market.condition_id.clone(),
                             outcome,
+                            question: market.question.clone(),
                         });
                     }
                 }
@@ -161,7 +161,6 @@ impl PolymarketClient {
         #[serde(rename_all = "camelCase")]
         struct GammaMarket {
             condition_id: Option<String>,
-            #[allow(dead_code)]
             question: Option<String>,
             /// Stringified JSON array of token IDs: "[\"token1\", \"token2\"]"
             clob_token_ids: Option<String>,
@@ -205,6 +204,7 @@ impl PolymarketClient {
                     token_id: token_id.to_string(),
                     market_id,
                     outcome,
+                    question: market.question.clone(),
                 });
             }
         }
@@ -216,13 +216,14 @@ impl PolymarketClient {
             token_id: token_id.to_string(),
             market_id: format!("unknown_{}", &token_id[..16.min(token_id.len())]),
             outcome: Outcome::Other,
+            question: None,
         })
     }
 
     /// Cache market token info in the database.
     async fn cache_market_token(&self, info: &MarketTokenInfo) -> Result<()> {
-        // First, ensure the market exists
-        db::insert_market_if_not_exists(&self.db_pool, &info.market_id, None).await?;
+        // First, ensure the market exists (with question if available)
+        db::insert_market_if_not_exists(&self.db_pool, &info.market_id, info.question.as_deref()).await?;
 
         // Then insert the token
         db::insert_market_token_if_not_exists(

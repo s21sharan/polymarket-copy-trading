@@ -40,6 +40,7 @@ pub struct MockAccountDetail {
 pub struct MockPosition {
     pub token_id: String,
     pub market_id: Option<String>,
+    pub market_question: Option<String>,
     pub outcome: Option<String>,
     pub balance: Decimal,
 }
@@ -265,9 +266,11 @@ pub async fn get_mock_account(pool: &PgPool, wallet_id: Uuid) -> Result<MockAcco
     // Get positions
     let pos_rows = sqlx::query(
         r#"
-        SELECT p.token_id, mt.market_id, mt.outcome::text as outcome, p.balance::text as balance
+        SELECT p.token_id, mt.market_id, mt.outcome::text as outcome,
+               p.balance::text as balance, m.question as market_question
         FROM positions p
         LEFT JOIN market_tokens mt ON mt.token_id = p.token_id
+        LEFT JOIN markets m ON m.id = mt.market_id
         WHERE p.owner_wallet_addr = $1 AND p.balance != 0
         ORDER BY p.updated_at DESC
         "#,
@@ -281,6 +284,7 @@ pub async fn get_mock_account(pool: &PgPool, wallet_id: Uuid) -> Result<MockAcco
         .map(|r| MockPosition {
             token_id: r.get("token_id"),
             market_id: r.get("market_id"),
+            market_question: r.get("market_question"),
             outcome: r.get("outcome"),
             balance: Decimal::from_str(&r.get::<String, _>("balance")).unwrap_or(Decimal::ZERO),
         })

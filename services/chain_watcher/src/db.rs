@@ -198,9 +198,11 @@ pub async fn persist_leader_delta(pool: &PgPool, delta: &LeaderDeltaV1) -> Resul
 pub async fn lookup_market_token(pool: &PgPool, token_id: &str) -> Result<Option<MarketTokenInfo>> {
     let row = sqlx::query(
         r#"
-        SELECT token_id, market_id, outcome::text as outcome
-        FROM market_tokens
-        WHERE token_id = $1
+        SELECT mt.token_id, mt.market_id, mt.outcome::text as outcome,
+               m.question
+        FROM market_tokens mt
+        LEFT JOIN markets m ON m.id = mt.market_id
+        WHERE mt.token_id = $1
         "#,
     )
     .bind(token_id)
@@ -218,12 +220,13 @@ pub async fn lookup_market_token(pool: &PgPool, token_id: &str) -> Result<Option
             token_id: r.get("token_id"),
             market_id: r.get("market_id"),
             outcome,
+            question: r.get("question"),
         }
     }))
 }
 
-/// Insert a market if it doesn't exist.
-/// Uses ON CONFLICT DO NOTHING for idempotency.
+/// Insert a market if it doesn't exist, or backfill the question if it was
+/// previously inserted without one.
 pub async fn insert_market_if_not_exists(
     pool: &PgPool,
     market_id: &str,
@@ -233,7 +236,8 @@ pub async fn insert_market_if_not_exists(
         r#"
         INSERT INTO markets (id, question)
         VALUES ($1, $2)
-        ON CONFLICT (id) DO NOTHING
+        ON CONFLICT (id) DO UPDATE
+          SET question = COALESCE(markets.question, EXCLUDED.question)
         "#,
     )
     .bind(market_id)

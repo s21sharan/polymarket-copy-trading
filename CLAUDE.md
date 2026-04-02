@@ -322,3 +322,32 @@ Fixed mock stack Docker image staleness, all workspace tests passing, and catchu
 - Reconciler skips mock wallets (`is_mock = true`); only non-mock relationships get drift-check
 - Active ACTIVE relationship in DB: `44e2f539-cb7a-4b2e-9507-5223770ead1d` (mock, follower wallet `075fa206`)
 - Session key for that relationship expired 2026-03-20; mock mode bypasses session key validation
+
+## 2026-04-02 – Compact Session
+
+### #CurrentFocus
+Wiring market names into frontend positions display for mock accounts.
+
+### #SessionChanges
+- Started mock Docker stack (`docker-compose -f docker-compose.mock.yml up -d`); all 9 containers running
+- Investigated execution_engine stale book check: `book_age_ms > BOOK_STALE_MS` (default 1200ms) in `order_intent_generator.rs`
+- Researched Polymarket market name lookup: Gamma API `?clob_token_ids={id}` returns `question` field
+- Confirmed chain_watcher already populates `markets`/`market_tokens` tables via Gamma API on trade processing
+- Added `market_question` field to frontend `MockPosition` interface in `lib/api.ts`
+- Updated mock account positions UI to show market name instead of truncated token ID
+
+### #NextSteps
+- Verify positions display shows market names after leader trades are processed by chain_watcher
+- If markets table is empty for old positions, backfill by calling Gamma API for existing token_ids
+- Continue E2E flow: leader trade → chain_watcher → portfolio_engine → execution_engine → order_router
+
+### #BugsAndTheories
+- Positions showing raw token IDs ⇒ frontend `MockPosition` type was missing `market_question` field from backend
+- Market names require chain_watcher to have processed the trade (populates `markets` table via Gamma API)
+- Execution engine stale book (1200ms) ⇒ `clob_ws` must push fresh WS updates; skipped targets retry next cycle
+
+### #Background
+- Market name lookup: `GET gamma-api.polymarket.com/markets?clob_token_ids={token_id}` → `question` field
+- Backend `admin_db.rs` already JOINs `market_tokens` + `markets` to return `market_question` in positions
+- CLOB endpoint `/markets?token_id=` does NOT filter; Gamma API fallback is the working path
+- Leader `0x2e63...` observed buying Crude Oil $150 market (token `32341...`)

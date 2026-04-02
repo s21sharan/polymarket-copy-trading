@@ -311,11 +311,11 @@ export default function MockAccountDetailPage() {
                     className="flex items-center justify-between py-3 px-4 border-b border-[#262626] last:border-b-0"
                   >
                     <div className="min-w-0">
-                      <p className="text-[#fafafa] text-sm font-mono truncate">
-                        {pos.token_id.substring(0, 20)}...
+                      <p className="text-[#fafafa] text-sm truncate">
+                        {pos.market_question || `${pos.token_id.substring(0, 20)}...`}
                       </p>
                       <p className="text-[#737373] text-xs mt-0.5">
-                        {pos.outcome || "?"} · Market: {pos.market_id || "?"}
+                        {pos.outcome || "?"}
                       </p>
                     </div>
                     <p className="text-[#fafafa] font-semibold text-sm tabular-nums">
