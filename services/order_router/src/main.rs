@@ -4,7 +4,7 @@
 //! and processes fill events.
 
 use clob::HttpClobClient;
-use order_router::{config::Config, fill_processor, order_processor, redis_ops};
+use order_router::{config::Config, fill_processor, order_processor, partial_fill_retry, redis_ops};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -292,6 +292,7 @@ async fn main() -> anyhow::Result<()> {
     // Setup graceful shutdown
     let (shutdown_tx, shutdown_rx1) = broadcast::channel(1);
     let shutdown_rx2 = shutdown_tx.subscribe();
+    let shutdown_rx3 = shutdown_tx.subscribe();
 
     // Spawn signal handler
     let shutdown_tx_clone = shutdown_tx.clone();
@@ -303,11 +304,13 @@ async fn main() -> anyhow::Result<()> {
         let _ = shutdown_tx_clone.send(());
     });
 
-    // Spawn both consumer loops
+    // Spawn consumer loops + partial fill retry
     let config_clone1 = config.clone();
     let config_clone2 = config.clone();
     let db_clone1 = db_pool.clone();
     let db_clone2 = db_pool.clone();
+    let db_clone3 = db_pool.clone();
+    let redis_url_for_retry = config.redis_url.clone();
 
     let order_intent_handle = tokio::spawn(async move {
         run_order_intent_consumer(
@@ -325,19 +328,30 @@ async fn main() -> anyhow::Result<()> {
         run_fill_event_consumer(config_clone2, db_clone2, redis_conn2, shutdown_rx2).await
     });
 
-    // Wait for both tasks
-    let (result1, result2) = tokio::join!(order_intent_handle, fill_event_handle);
+    let retry_handle = tokio::spawn(async move {
+        partial_fill_retry::run_retry_loop(
+            db_clone3,
+            redis_url_for_retry,
+            tokio::time::Duration::from_secs(5),
+            shutdown_rx3,
+        )
+        .await
+    });
 
-    match (result1, result2) {
-        (Ok(Ok(())), Ok(Ok(()))) => {
+    // Wait for all tasks
+    let (result1, result2, result3) =
+        tokio::join!(order_intent_handle, fill_event_handle, retry_handle);
+
+    match (result1, result2, result3) {
+        (Ok(Ok(())), Ok(Ok(())), Ok(Ok(()))) => {
             tracing::info!("Order Router stopped gracefully");
             Ok(())
         }
-        (Err(e), _) | (_, Err(e)) => {
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => {
             tracing::error!(error = %e, "Task panicked");
             Err(anyhow::anyhow!("Task panicked: {}", e))
         }
-        (Ok(Err(e)), _) | (_, Ok(Err(e))) => {
+        (Ok(Err(e)), _, _) | (_, Ok(Err(e)), _) | (_, _, Ok(Err(e))) => {
             tracing::error!(error = %e, "Order Router stopped with error");
             Err(e)
         }

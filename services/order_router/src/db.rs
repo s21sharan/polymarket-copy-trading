@@ -526,6 +526,100 @@ pub async fn update_mock_balance(
     Ok(())
 }
 
+/// An expired order that was only partially filled (or not filled at all).
+#[derive(Debug)]
+pub struct UnfilledOrder {
+    pub client_order_id: Uuid,
+    pub relationship_id: Uuid,
+    pub plan_id: Uuid,
+    pub token_id: String,
+    pub market_id: String,
+    pub side: String,
+    pub order_size: Decimal,
+    pub total_filled: Decimal,
+    pub limit_price: Decimal,
+    pub order_type: String,
+    pub max_slippage_bps: i32,
+}
+
+/// Find orders that are ACCEPTED or PARTIALLY_FILLED and have expired.
+/// These are candidates for retry — the unfilled portion can be re-submitted.
+pub async fn get_expired_unfilled_orders(
+    pool: &PgPool,
+    max_results: i64,
+) -> Result<Vec<UnfilledOrder>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            o.client_order_id,
+            o.relationship_id,
+            o.plan_id,
+            o.token_id,
+            o.market_id,
+            o.side::text AS side,
+            o.size AS order_size,
+            o.limit_price,
+            o.order_type::text AS order_type,
+            o.max_slippage_bps,
+            COALESCE((SELECT SUM(f.filled_size) FROM fills f WHERE f.client_order_id = o.client_order_id), 0) AS total_filled
+        FROM orders o
+        WHERE o.status IN ('ACCEPTED', 'PARTIALLY_FILLED')
+          AND o.expires_at < NOW()
+        ORDER BY o.expires_at ASC
+        LIMIT $1
+        "#,
+    )
+    .bind(max_results)
+    .fetch_all(pool)
+    .await?;
+
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        let total_filled_dec: Decimal = row.get("total_filled");
+        result.push(UnfilledOrder {
+            client_order_id: row.get("client_order_id"),
+            relationship_id: row.get("relationship_id"),
+            plan_id: row.get("plan_id"),
+            token_id: row.get("token_id"),
+            market_id: row.get("market_id"),
+            side: row.get("side"),
+            order_size: row.get("order_size"),
+            total_filled: total_filled_dec,
+            limit_price: row.get("limit_price"),
+            order_type: row.get("order_type"),
+            max_slippage_bps: row.get("max_slippage_bps"),
+        });
+    }
+
+    Ok(result)
+}
+
+/// Count how many retry orders exist for the same relationship + token in a recent window.
+/// Used to cap retries and prevent infinite loops.
+pub async fn count_recent_orders_for_token(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    token_id: &str,
+    window_minutes: i32,
+) -> Result<i64> {
+    let count: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM orders
+        WHERE relationship_id = $1
+          AND token_id = $2
+          AND created_at > NOW() - ($3 || ' minutes')::interval
+        "#,
+    )
+    .bind(relationship_id)
+    .bind(token_id)
+    .bind(window_minutes)
+    .fetch_one(pool)
+    .await?;
+
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
