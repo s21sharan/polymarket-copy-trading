@@ -381,6 +381,65 @@ export async function withdrawSessionKeyFunds(data: {
 }
 
 // ============================================================================
+// Discover / Whale Trade API
+// ============================================================================
+
+export interface WhaleTrade {
+  trader_address: string;
+  trader_name: string;
+  market_question: string;
+  side: string;
+  outcome: string;
+  usdc_size: number;
+  price: number;
+  timestamp: number;
+  tx_hash: string | null;
+  market_slug: string | null;
+  market_icon: string | null;
+}
+
+export interface TraderPosition {
+  market_question: string;
+  outcome: string;
+  size: number;
+  avg_price: number;
+  cur_price: number;
+  pnl: number;
+  current_value: number;
+}
+
+export interface TraderProfile {
+  address: string;
+  total_trades: number;
+  total_volume_usdc: number;
+  realized_pnl: number;
+  total_pnl: number;
+  win_rate: number;
+  avg_trade_size_usdc: number;
+  largest_trade_usdc: number;
+  active_positions: number;
+  positions: TraderPosition[];
+  recent_trades: WhaleTrade[];
+}
+
+/** Fetch recent whale trades filtered by minimum USDC size. */
+export async function getRecentWhaleTrades(params?: {
+  min_usdc?: number;
+  limit?: number;
+}): Promise<WhaleTrade[]> {
+  const searchParams = new URLSearchParams();
+  if (params?.min_usdc != null) searchParams.set('min_usdc', String(params.min_usdc));
+  if (params?.limit != null) searchParams.set('limit', String(params.limit));
+  const qs = searchParams.toString();
+  return apiRequest<WhaleTrade[]>(`/discover/recent-trades${qs ? `?${qs}` : ''}`);
+}
+
+/** Fetch a trader's full profile with stats and positions. */
+export async function getTraderProfile(address: string): Promise<TraderProfile> {
+  return apiRequest<TraderProfile>(`/discover/trader/${address}/profile`);
+}
+
+// ============================================================================
 // Admin Mock Trading API
 // ============================================================================
 

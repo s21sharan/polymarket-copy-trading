@@ -24,7 +24,7 @@ use tower_http::{
 use tracing_subscriber::EnvFilter;
 use serde_json::json;
 
-use api::{config::Config, admin_handlers, handlers};
+use api::{config::Config, admin_handlers, discover_handlers, handlers};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -110,6 +110,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/magic-sessions", post(handlers::create_magic_session))
         .route("/session-keys/approve", post(handlers::approve_session_key_exchanges))
         .route("/session-keys/withdraw", post(handlers::withdraw_session_key_funds))
+        .route("/discover/recent-trades", get(discover_handlers::discover_recent_trades))
+        .route("/discover/trader/:address/profile", get(discover_handlers::get_trader_profile))
         .route("/test/order", post(handlers::place_test_order))
         .route("/debug/relationships", get(handlers::debug_list_all_relationships))
         .route("/debug/fix-relationship-session", post(handlers::debug_fix_relationship_magic_session))
