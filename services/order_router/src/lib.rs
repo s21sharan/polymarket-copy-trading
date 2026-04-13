@@ -7,6 +7,7 @@ pub mod error;
 pub mod fill_processor;
 pub mod mock_fill_simulator;
 pub mod order_processor;
+pub mod partial_fill_retry;
 pub mod redis_ops;
 pub mod typed_data_builder;
 pub mod types;

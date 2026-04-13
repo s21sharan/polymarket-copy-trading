@@ -88,43 +88,38 @@ pub async fn load_simulation_config(pool: &PgPool) -> Result<SimulationConfig> {
     })
 }
 
-/// Split a total size into N random-sized chunks that sum to the total.
+/// Split a total size into N random-sized chunks that sum **exactly** to the total.
+///
+/// Uses integer random weights to avoid f64 precision loss. The last chunk
+/// absorbs the exact remainder so chunks always sum to `total` with no
+/// rounding drift.
 fn split_into_chunks(total: Decimal, n: usize) -> Vec<Decimal> {
     if n <= 1 {
         return vec![total];
     }
 
     let mut rng = rand::thread_rng();
-    // Generate N-1 random cut points in [0, 1), sort them, then compute intervals
-    let mut cuts: Vec<f64> = (0..n - 1).map(|_| rng.r#gen::<f64>()).collect();
-    cuts.sort_by(|a, b| a.partial_cmp(b).unwrap());
 
-    let total_f64 = total.to_f64().unwrap_or(1.0);
+    // Generate random integer weights — no floats involved.
+    let weights: Vec<u32> = (0..n).map(|_| rng.gen_range(1..=1000u32)).collect();
+    let weight_sum = Decimal::from(weights.iter().sum::<u32>());
+
+    let min_chunk = Decimal::new(1, 3); // 0.001
     let mut chunks = Vec::with_capacity(n);
-    let mut prev = 0.0f64;
+    let mut remaining = total;
 
-    for cut in &cuts {
-        let size = (cut - prev) * total_f64;
-        // Ensure minimum chunk size of 0.001
-        let size = size.max(0.001);
-        chunks.push(Decimal::from_f64_retain(size).unwrap_or(Decimal::new(1, 3)));
-        prev = *cut;
-    }
-    // Last chunk gets the remainder
-    let filled_so_far: Decimal = chunks.iter().sum();
-    let remainder = total - filled_so_far;
-    if remainder > Decimal::ZERO {
-        chunks.push(remainder);
-    } else {
-        // Edge case: rounding caused overshoot, redistribute
-        chunks.push(Decimal::new(1, 3));
-    }
-
-    // Normalise so chunks sum exactly to total
-    let sum: Decimal = chunks.iter().sum();
-    if sum != total && sum > Decimal::ZERO {
-        let factor = total / sum;
-        chunks = chunks.iter().map(|c| *c * factor).collect();
+    for (i, &w) in weights.iter().enumerate() {
+        if i == n - 1 {
+            // Last chunk gets the exact remainder — guarantees perfect sum.
+            chunks.push(remaining);
+        } else {
+            let proportional = (total * Decimal::from(w) / weight_sum).round_dp(6);
+            // Ensure minimum chunk size and leave enough for remaining chunks.
+            let max_allowed = remaining - min_chunk * Decimal::from((n - i - 1) as u32);
+            let chunk = proportional.max(min_chunk).min(max_allowed);
+            chunks.push(chunk);
+            remaining -= chunk;
+        }
     }
 
     chunks
@@ -340,21 +335,51 @@ mod tests {
     }
 
     #[test]
-    fn test_split_into_chunks_multiple() {
+    fn test_split_into_chunks_multiple_exact_sum() {
         let total = dec!(100);
         let chunks = split_into_chunks(total, 5);
         assert_eq!(chunks.len(), 5);
-        // Sum should be approximately equal to total (within rounding)
         let sum: Decimal = chunks.iter().sum();
-        let diff = (sum - total).abs();
-        assert!(diff < dec!(0.01), "Sum {} differs from total {} by {}", sum, total, diff);
+        assert_eq!(sum, total, "Chunks must sum exactly to total, got {}", sum);
+    }
+
+    #[test]
+    fn test_split_into_chunks_small_amount_exact() {
+        let total = dec!(0.05);
+        let chunks = split_into_chunks(total, 3);
+        assert_eq!(chunks.len(), 3);
+        let sum: Decimal = chunks.iter().sum();
+        assert_eq!(sum, total, "Small amount: chunks must sum exactly to total, got {}", sum);
+        for c in &chunks {
+            assert!(*c > Decimal::ZERO, "All chunks must be positive, got {}", c);
+        }
+    }
+
+    #[test]
+    fn test_split_into_chunks_all_positive() {
+        for _ in 0..50 {
+            let total = dec!(10);
+            let chunks = split_into_chunks(total, 5);
+            let sum: Decimal = chunks.iter().sum();
+            assert_eq!(sum, total);
+            for c in &chunks {
+                assert!(*c > Decimal::ZERO, "Chunk must be positive, got {}", c);
+            }
+        }
+    }
+
+    #[test]
+    fn test_split_into_chunks_two() {
+        let total = dec!(1.5);
+        let chunks = split_into_chunks(total, 2);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0] + chunks[1], total);
     }
 
     #[test]
     fn test_compute_fill_price_buy() {
         let config = SimulationConfig::default();
         let price = compute_fill_price(dec!(0.65), Side::Buy, dec!(100), &config);
-        // BUY fill price should be <= limit price (capped)
         assert!(price <= dec!(0.65));
         assert!(price > Decimal::ZERO);
     }
@@ -363,7 +388,6 @@ mod tests {
     fn test_compute_fill_price_sell() {
         let config = SimulationConfig::default();
         let price = compute_fill_price(dec!(0.65), Side::Sell, dec!(100), &config);
-        // SELL fill price should be >= limit price (floored)
         assert!(price >= dec!(0.65));
     }
 

@@ -332,6 +332,61 @@ pub struct ApproveSessionKeyResponse {
     pub message: String,
 }
 
+// ── Discover / Whale Trade Types ──────────────────────────────────────
+
+/// Query params for the whale trades endpoint.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DiscoverTradesQuery {
+    /// Minimum trade size in USDC (default: 15000).
+    pub min_usdc: Option<f64>,
+    /// Maximum number of trades to return (default: 50).
+    pub limit: Option<u32>,
+}
+
+/// A single whale trade for the discover feed.
+#[derive(Debug, Clone, Serialize)]
+pub struct WhaleTradeResponse {
+    pub trader_address: String,
+    pub trader_name: String,
+    pub market_question: String,
+    pub side: String,
+    pub outcome: String,
+    pub usdc_size: f64,
+    pub price: f64,
+    pub timestamp: i64,
+    pub tx_hash: Option<String>,
+    pub market_slug: Option<String>,
+    pub market_icon: Option<String>,
+}
+
+/// Full trader profile with stats and positions.
+#[derive(Debug, Clone, Serialize)]
+pub struct TraderProfileResponse {
+    pub address: String,
+    pub total_trades: u64,
+    pub total_volume_usdc: f64,
+    pub realized_pnl: f64,
+    pub total_pnl: f64,
+    pub win_rate: f64,
+    pub avg_trade_size_usdc: f64,
+    pub largest_trade_usdc: f64,
+    pub active_positions: u64,
+    pub positions: Vec<TraderPositionResponse>,
+    pub recent_trades: Vec<WhaleTradeResponse>,
+}
+
+/// A single position in a trader's profile.
+#[derive(Debug, Clone, Serialize)]
+pub struct TraderPositionResponse {
+    pub market_question: String,
+    pub outcome: String,
+    pub size: f64,
+    pub avg_price: f64,
+    pub cur_price: f64,
+    pub pnl: f64,
+    pub current_value: f64,
+}
+
 /// Request to withdraw USDC from session key back to Safe.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WithdrawSessionKeyRequest {
