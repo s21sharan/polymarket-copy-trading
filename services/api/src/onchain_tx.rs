@@ -9,11 +9,18 @@ use signer::encryption::{decrypt_private_key, EncryptionError};
 /// Polymarket uses USDC.e (bridged) on Polygon.
 pub const USDC_E_ADDRESS: &str = "0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174";
 
-/// CTF Exchange contract on Polygon.
+/// CTF Exchange contract on Polygon. Settles orders on regular (non-negRisk) markets.
 pub const CTF_EXCHANGE: &str = "0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E";
 
-/// NegRisk CTF Exchange contract on Polygon.
+/// NegRisk CTF Exchange contract on Polygon. Signs + matches orders on negRisk markets.
 pub const NEG_RISK_CTF_EXCHANGE: &str = "0xC5d563A36AE78145C45a50134d48A1215220f80a";
+
+/// NegRisk Adapter contract on Polygon. This is the actual USDC.e spender when
+/// a negRisk order matches — the NegRisk CTF Exchange routes settlement through
+/// the Adapter, so makers must approve USDC.e to it **in addition** to the
+/// NegRisk CTF Exchange itself. Without this approval, CLOB rejects orders with
+/// "allowance: 0 -> spender: 0xd91E80..." even after normal approvals succeed.
+pub const NEG_RISK_ADAPTER: &str = "0xd91E80cF2E7be2e162c6513ceD06f1dD0dA35296";
 
 /// Conditional Tokens Framework contract on Polygon.
 pub const CTF_CONTRACT: &str = "0x4d97dcd97ec945f40cf65f87097ace5ea0476045";
@@ -29,6 +36,11 @@ const BALANCE_OF_SELECTOR: [u8; 4] = [0x70, 0xa0, 0x82, 0x31];
 
 /// ERC-20 function selector for `allowance(address,address)`.
 const ALLOWANCE_SELECTOR: [u8; 4] = [0xdd, 0x62, 0xed, 0x3e];
+
+/// ERC-1155 function selector for `setApprovalForAll(address,bool)`.
+/// Used to authorize a Polymarket settlement contract to transfer outcome
+/// tokens (CTF positions) out of a maker's wallet on SELL orders.
+const SET_APPROVAL_FOR_ALL_SELECTOR: [u8; 4] = [0xa2, 0x2c, 0xb4, 0x65];
 
 /// Max uint256 for unlimited approval.
 const MAX_UINT256: [u8; 32] = [0xff; 32];
@@ -69,6 +81,26 @@ fn encode_approve(spender: &str, unlimited: bool) -> Result<Vec<u8>> {
     } else {
         data.extend_from_slice(&[0u8; 32]);
     }
+    Ok(data)
+}
+
+/// Encode an ERC-1155 `setApprovalForAll(address operator, bool approved)` call.
+/// Used once per (operator) per wallet to authorize Polymarket settlement
+/// contracts (CTF Exchange, NegRisk CTF Exchange, NegRisk Adapter) to move CTF
+/// outcome tokens on behalf of the maker. Without this, SELL orders are
+/// rejected by CLOB with "allowance: 0" even after USDC.e approvals are in
+/// place — the error refers to the ERC-1155 token allowance, not USDC.
+fn encode_set_approval_for_all(operator: &str, approved: bool) -> Result<Vec<u8>> {
+    let operator_bytes = parse_address(operator)?;
+    let mut data = Vec::with_capacity(68);
+    data.extend_from_slice(&SET_APPROVAL_FOR_ALL_SELECTOR);
+    // operator address (left-padded to 32 bytes)
+    data.extend_from_slice(&[0u8; 12]);
+    data.extend_from_slice(&operator_bytes);
+    // bool as uint256 (1 or 0, big-endian, left-padded)
+    let mut approved_word = [0u8; 32];
+    approved_word[31] = if approved { 1 } else { 0 };
+    data.extend_from_slice(&approved_word);
     Ok(data)
 }
 
@@ -229,6 +261,34 @@ async fn send_tx_full(
     let gas_price_resp = jsonrpc_call(&client, &rpc_url, "eth_gasPrice", serde_json::json!([])).await?;
     let gas_price = u64_from_hex(&gas_price_resp)?;
 
+    // Estimate gas with a 25% safety buffer. Falls back to caller-provided gas_limit
+    // if estimation fails (e.g. RPC hiccup). Handles proxy contracts like USDC.e
+    // where hardcoded limits are too low for delegatecall overhead.
+    let estimate_params = serde_json::json!([{
+        "from": sender,
+        "to": to,
+        "value": format!("0x{:x}", value_wei),
+        "data": format!("0x{}", hex::encode(&data)),
+    }]);
+    let gas_limit = match jsonrpc_call(&client, &rpc_url, "eth_estimateGas", estimate_params).await {
+        Ok(val) => match u64_from_hex(&val) {
+            Ok(estimated) => {
+                let buffered = estimated.saturating_mul(125) / 100;
+                tracing::debug!(estimated = estimated, buffered = buffered, "Gas estimated with buffer");
+                // Never go below caller's floor (keeps simple transfers at 21k, etc.)
+                buffered.max(gas_limit)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, fallback = gas_limit, "Gas estimate parse failed");
+                gas_limit
+            }
+        },
+        Err(e) => {
+            tracing::warn!(error = %e, fallback = gas_limit, "eth_estimateGas failed, using fallback gas_limit");
+            gas_limit
+        }
+    };
+
     // Build legacy transaction (Polygon supports legacy txs)
     let to_bytes = parse_address(to)?;
     let chain_id: u64 = 137;
@@ -313,12 +373,36 @@ async fn eth_call(to: &str, data: Vec<u8>) -> Result<String> {
 pub async fn approve_exchanges(private_key_bytes: &[u8]) -> Result<Vec<String>> {
     let mut tx_hashes = Vec::new();
 
-    for spender in [CTF_EXCHANGE, NEG_RISK_CTF_EXCHANGE] {
+    // --- USDC.e approvals (needed for BUY-side settlement) ---
+    // Approve USDC.e to all three Polymarket settlement contracts:
+    //   1. CTF Exchange        — regular market matcher/spender.
+    //   2. NegRisk CTF Exchange — negRisk market matcher.
+    //   3. NegRisk Adapter      — negRisk settlement pool (actual USDC.e sink on
+    //      negRisk fills); without this, negRisk orders rejected with
+    //      "allowance: 0 -> spender: 0xd91E80...".
+    for spender in [CTF_EXCHANGE, NEG_RISK_CTF_EXCHANGE, NEG_RISK_ADAPTER] {
         let data = encode_approve(spender, true)?;
         let tx_hash = send_tx(private_key_bytes, USDC_E_ADDRESS, data).await?;
         tracing::info!(spender = %spender, tx_hash = %tx_hash, "USDC.e approval submitted");
         tx_hashes.push(tx_hash);
-        // Small delay between transactions to avoid nonce issues
+        // Small delay between transactions to avoid nonce issues.
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+
+    // --- CTF token approvals (needed for SELL-side settlement) ---
+    // Approve each settlement contract to move the maker's ERC-1155 outcome
+    // tokens via setApprovalForAll. Without this, SELLs fail with the same
+    // "allowance: 0 -> spender: …" error but referring to the token amount
+    // (e.g. 4440000 = 4.44 tokens) instead of a USDC amount.
+    for operator in [CTF_EXCHANGE, NEG_RISK_CTF_EXCHANGE, NEG_RISK_ADAPTER] {
+        let data = encode_set_approval_for_all(operator, true)?;
+        let tx_hash = send_tx(private_key_bytes, CTF_CONTRACT, data).await?;
+        tracing::info!(
+            operator = %operator,
+            tx_hash = %tx_hash,
+            "CTF setApprovalForAll submitted"
+        );
+        tx_hashes.push(tx_hash);
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
 

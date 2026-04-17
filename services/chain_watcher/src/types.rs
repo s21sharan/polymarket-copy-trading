@@ -121,6 +121,15 @@ pub struct MarketTokenInfo {
 
     /// Human-readable market question (e.g. "Will X happen?").
     pub question: Option<String>,
+
+    /// True when this market is matched on Polymarket's NegRisk CTF Exchange.
+    /// Affects the EIP-712 verifying contract used when signing orders.
+    pub neg_risk: bool,
+
+    /// Maker fee in basis points (e.g. 1000 = 10%). 0 for most markets.
+    /// Orders submitted with a fee that differs from this value are rejected
+    /// by the CLOB with "invalid fee rate".
+    pub maker_fee_base_points: i32,
 }
 
 #[cfg(test)]

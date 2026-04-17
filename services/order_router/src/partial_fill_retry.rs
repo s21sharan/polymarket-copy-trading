@@ -17,7 +17,14 @@ use clob::{OrderIntentV1, OrderType, Side};
 
 /// Maximum number of orders for the same relationship+token in a 10-minute
 /// window before we stop retrying. Prevents infinite retry loops.
-const MAX_RETRIES_PER_WINDOW: i64 = 5;
+///
+/// **Temporarily 1** (effectively disables retries beyond the original attempt):
+/// fill detection is currently broken because `clob_ws` only connects to the
+/// public `/ws/market` channel, not the authenticated `/ws/user` channel.
+/// Every successfully filled FAK order looks "unfilled" to our DB because
+/// `execution.fill_event.v1` stays empty — retrying then DOUBLE-FILLS on CLOB.
+/// Raise back to a sensible value (e.g. 5) once `/ws/user` auth is in place.
+const MAX_RETRIES_PER_WINDOW: i64 = 1;
 
 /// Time window (minutes) for counting recent orders to cap retries.
 const RETRY_WINDOW_MINUTES: i32 = 10;
@@ -171,18 +178,35 @@ pub async fn retry_unfilled_orders(
                 };
 
                 let new_client_order_id = retry_intent.client_order_id;
-
                 let payload = serde_json::to_string(&retry_intent)?;
-                let stream_id: String = redis::cmd("XADD")
+
+                // Mark the original order as EXPIRED BEFORE publishing the retry intent.
+                // If we published first, a crash between XADD and status update would
+                // leave the original order in PARTIALLY_FILLED, and the next retry cycle
+                // would generate a DUPLICATE retry intent for the same unfilled amount.
+                // Better to accept potential loss of retry (if XADD fails) than duplicate
+                // orders hitting the exchange.
+                update_order_status(db, order.client_order_id, "EXPIRED", None, None).await?;
+
+                let stream_id: String = match redis::cmd("XADD")
                     .arg(ORDER_INTENT_STREAM)
                     .arg("*")
                     .arg("payload")
                     .arg(&payload)
                     .query_async(redis_conn)
                     .await
-                    .map_err(crate::error::OrderRouterError::Redis)?;
-
-                update_order_status(db, order.client_order_id, "EXPIRED", None, None).await?;
+                {
+                    Ok(id) => id,
+                    Err(e) => {
+                        tracing::error!(
+                            error = %e,
+                            original_order = %order.client_order_id,
+                            unfilled_size = %unfilled,
+                            "Failed to publish retry intent; original marked EXPIRED, unfilled amount lost"
+                        );
+                        return Err(crate::error::OrderRouterError::Redis(e));
+                    }
+                };
 
                 tracing::info!(
                     original_order = %order.client_order_id,
@@ -271,8 +295,10 @@ mod tests {
 
     #[test]
     fn test_evaluate_retry_normal_partial_fill() {
+        // Use 0 (the original order's count hasn't been included yet, or one less
+        // than the cap) so this test works regardless of the current cap value.
         let order = make_unfilled_order(dec!(10), dec!(7), "BUY", "FAK");
-        let decision = evaluate_retry(&order, 1);
+        let decision = evaluate_retry(&order, MAX_RETRIES_PER_WINDOW - 1);
         assert_eq!(decision, RetryDecision::Retry { unfilled: dec!(3) });
     }
 
@@ -350,8 +376,9 @@ mod tests {
 
     #[test]
     fn test_evaluate_retry_just_under_max_retries() {
+        // One below the cap should still retry, regardless of the cap value.
         let order = make_unfilled_order(dec!(10), dec!(3), "BUY", "FAK");
-        let decision = evaluate_retry(&order, 4);
+        let decision = evaluate_retry(&order, MAX_RETRIES_PER_WINDOW - 1);
         assert_eq!(decision, RetryDecision::Retry { unfilled: dec!(7) });
     }
 

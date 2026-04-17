@@ -4,10 +4,15 @@
 //! to find large trades across ALL markets and traders — not just tracked leaders.
 
 use axum::{
-    extract::{Path, Query},
+    extract::{Path, Query, State},
     response::Json,
 };
+use rust_decimal::Decimal;
+use serde::Deserialize;
+use sqlx::PgPool;
+use std::str::FromStr;
 
+use crate::discover_db::{self, SavedTradesQuery};
 use crate::error::Result;
 use crate::polymarket_client::{ActivityRecord, GlobalTradeRecord, PolymarketClient, PositionRecord};
 use crate::types::{
@@ -42,15 +47,16 @@ fn filter_whale_trades(
 ///
 /// Fetches the most recent trades from the global Data API `/trades` endpoint,
 /// across multiple pages (up to offset 3000), filters by minimum USDC value,
+/// persists the filtered trades to `whale_trades` for historical retention,
 /// and returns them sorted by timestamp descending.
 pub async fn discover_recent_trades(
+    State(pool): State<PgPool>,
     Query(params): Query<DiscoverTradesQuery>,
 ) -> Result<Json<Vec<WhaleTradeResponse>>> {
     let min_usdc = params.min_usdc.unwrap_or(15000.0);
     let limit = params.limit.unwrap_or(50) as usize;
 
     let client = PolymarketClient::new();
-    let mut all_trades: Vec<WhaleTradeResponse> = Vec::new();
 
     // Fetch multiple pages in parallel to maximize coverage.
     // Each page = 1000 trades, ~30 seconds of activity.
@@ -65,19 +71,41 @@ pub async fn discover_recent_trades(
         }));
     }
 
+    // Collect raw records across all pages so we can (a) persist and (b) respond.
+    let mut raw_records: Vec<GlobalTradeRecord> = Vec::new();
     for handle in handles {
         match handle.await {
-            Ok(Ok(records)) => {
-                all_trades.extend(filter_whale_trades(&records, min_usdc));
-            }
-            Ok(Err(e)) => {
-                tracing::warn!("Failed to fetch global trades page: {}", e);
-            }
-            Err(e) => {
-                tracing::warn!("Task join error fetching trades: {}", e);
-            }
+            Ok(Ok(records)) => raw_records.extend(records),
+            Ok(Err(e)) => tracing::warn!("Failed to fetch global trades page: {}", e),
+            Err(e) => tracing::warn!("Task join error fetching trades: {}", e),
         }
     }
+
+    // Filter to whale trades matching the requested threshold.
+    let filtered_records: Vec<&GlobalTradeRecord> = raw_records
+        .iter()
+        .filter(|r| r.usdc_value() >= min_usdc)
+        .collect();
+
+    // Persist captured whale trades (best-effort — never block the response).
+    let min_usdc_decimal = Decimal::from_str(&min_usdc.to_string()).unwrap_or(Decimal::ZERO);
+    let owned_records: Vec<GlobalTradeRecord> =
+        filtered_records.iter().map(|r| (*r).clone()).collect();
+    match discover_db::save_whale_trades(
+        &pool,
+        &owned_records,
+        min_usdc_decimal,
+        "data_api_polling",
+    )
+    .await
+    {
+        Ok(n) if n > 0 => tracing::info!(inserted = n, "Persisted whale trades to archive"),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "Failed to persist whale trades"),
+    }
+
+    // Build response list.
+    let mut all_trades = filter_whale_trades(&raw_records, min_usdc);
 
     // Deduplicate by tx_hash (pages may overlap slightly)
     all_trades.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
@@ -88,6 +116,38 @@ pub async fn discover_recent_trades(
     all_trades.truncate(limit);
 
     Ok(Json(all_trades))
+}
+
+/// Query parameters for reading the saved whale trade archive.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SavedTradesQueryParams {
+    /// Min USDC value (filters the archive, does not re-filter the source).
+    pub min_usdc: Option<f64>,
+    /// Only return trades newer than this Unix timestamp (seconds).
+    pub since_timestamp: Option<i64>,
+    /// Filter by trader address.
+    pub trader_address: Option<String>,
+    /// Max rows (default 100, cap 1000).
+    pub limit: Option<i64>,
+}
+
+/// Read saved whale trades from the archive. Unlike `/discover/recent-trades`,
+/// this hits the DB and can return history beyond the Data API's ~2-minute window.
+pub async fn get_saved_trades(
+    State(pool): State<PgPool>,
+    Query(params): Query<SavedTradesQueryParams>,
+) -> Result<Json<Vec<WhaleTradeResponse>>> {
+    let query = SavedTradesQuery {
+        min_usdc: params
+            .min_usdc
+            .and_then(|v| Decimal::from_str(&v.to_string()).ok()),
+        since_timestamp: params.since_timestamp,
+        trader_address: params.trader_address,
+        limit: params.limit,
+    };
+
+    let trades = discover_db::get_saved_whale_trades(&pool, &query).await?;
+    Ok(Json(trades))
 }
 
 /// Compute a trader profile from raw activity and position records.

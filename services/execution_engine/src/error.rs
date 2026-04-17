@@ -37,9 +37,21 @@ pub enum ExecutionEngineError {
     #[error("Invalid book cache data: {0}")]
     InvalidBookCache(String),
 
+    /// Order limit price deviates too far from book mid price.
+    #[error("Price deviation too large: {0}")]
+    PriceDeviationTooLarge(String),
+
     /// Missing required field.
     #[error("Missing required field: {0}")]
     MissingField(String),
+
+    /// Plan had targets that could not be processed (e.g. books missing), and zero intents
+    /// were published. This is retryable — the plan should not be ACKed so books can arrive.
+    #[error("Plan unprocessed: {targets_total} targets, {missing_book} missing books, 0 intents published")]
+    PlanUnprocessed {
+        targets_total: usize,
+        missing_book: usize,
+    },
 }
 
 /// Result type alias for Execution Engine operations.

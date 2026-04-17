@@ -30,6 +30,14 @@ struct MarketResponse {
     /// Market question (human-readable name).
     question: Option<String>,
 
+    /// True when matched on the NegRisk CTF Exchange (affects EIP-712 domain).
+    #[serde(default)]
+    neg_risk: bool,
+
+    /// Maker fee in basis points. Most markets are 0; some charge up to 1000 (10%).
+    #[serde(default)]
+    maker_base_fee: i32,
+
     /// Tokens in this market.
     tokens: Option<Vec<TokenInfo>>,
 }
@@ -126,6 +134,8 @@ impl PolymarketClient {
                             market_id: market.condition_id.clone(),
                             outcome,
                             question: market.question.clone(),
+                            neg_risk: market.neg_risk,
+                            maker_fee_base_points: market.maker_base_fee,
                         });
                     }
                 }
@@ -166,6 +176,9 @@ impl PolymarketClient {
             clob_token_ids: Option<String>,
             /// Stringified JSON array of outcomes: "[\"Yes\", \"No\"]"
             outcomes: Option<String>,
+            /// True when matched on the NegRisk CTF Exchange.
+            #[serde(default)]
+            neg_risk: bool,
         }
 
         let markets: Vec<GammaMarket> = response.json().await.map_err(|e| {
@@ -200,11 +213,21 @@ impl PolymarketClient {
                     .clone()
                     .unwrap_or_else(|| format!("unknown_{}", &token_id[..8.min(token_id.len())]));
 
+                // Gamma doesn't expose the maker fee; fetch it from CLOB when possible.
+                // Failure here is non-fatal — we fall back to 0, which matches most markets.
+                let maker_fee = if let Some(cid) = market.condition_id.as_ref() {
+                    self.fetch_maker_fee_from_clob(cid).await.unwrap_or(0)
+                } else {
+                    0
+                };
+
                 return Ok(MarketTokenInfo {
                     token_id: token_id.to_string(),
                     market_id,
                     outcome,
                     question: market.question.clone(),
+                    neg_risk: market.neg_risk,
+                    maker_fee_base_points: maker_fee,
                 });
             }
         }
@@ -217,13 +240,44 @@ impl PolymarketClient {
             market_id: format!("unknown_{}", &token_id[..16.min(token_id.len())]),
             outcome: Outcome::Other,
             question: None,
+            neg_risk: false,
+            maker_fee_base_points: 0,
         })
+    }
+
+    /// Fetch just the maker fee for a market from CLOB `/markets/{condition_id}`.
+    /// Used when we already have the condition_id (e.g. from Gamma) but need the fee.
+    async fn fetch_maker_fee_from_clob(&self, condition_id: &str) -> Result<i32> {
+        #[derive(Deserialize)]
+        struct FeeOnly {
+            #[serde(default)]
+            maker_base_fee: i32,
+        }
+        let url = format!("{}/markets/{}", self.base_url, condition_id);
+        let response = self.client.get(&url).send().await.map_err(|e| {
+            ChainWatcherError::PolymarketApi(format!("CLOB market fetch failed: {}", e))
+        })?;
+        if !response.status().is_success() {
+            return Ok(0);
+        }
+        let parsed: FeeOnly = response.json().await.map_err(|e| {
+            ChainWatcherError::PolymarketApi(format!("CLOB market parse failed: {}", e))
+        })?;
+        Ok(parsed.maker_base_fee)
     }
 
     /// Cache market token info in the database.
     async fn cache_market_token(&self, info: &MarketTokenInfo) -> Result<()> {
-        // First, ensure the market exists (with question if available)
-        db::insert_market_if_not_exists(&self.db_pool, &info.market_id, info.question.as_deref()).await?;
+        // First, ensure the market exists (with question if available) and up-to-date
+        // fee/neg_risk metadata. order_router reads these when building EIP-712 orders.
+        db::upsert_market_metadata(
+            &self.db_pool,
+            &info.market_id,
+            info.question.as_deref(),
+            info.neg_risk,
+            info.maker_fee_base_points,
+        )
+        .await?;
 
         // Then insert the token
         db::insert_market_token_if_not_exists(

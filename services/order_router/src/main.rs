@@ -3,13 +3,45 @@
 //! Consumes OrderIntentV1 from Redis stream, signs orders, submits to CLOB,
 //! and processes fill events.
 
-use clob::HttpClobClient;
-use order_router::{config::Config, fill_processor, order_processor, partial_fill_retry, redis_ops};
+use clob::{ClobError, HttpClobClient};
+use order_router::{config::Config, fill_poller, fill_processor, order_processor, partial_fill_retry, redis_ops};
+use order_router::error::OrderRouterError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 use tracing_subscriber::EnvFilter;
+
+/// Classify an error as permanent (ACK + drop) or transient (leave pending for retry).
+///
+/// Permanent errors:
+/// - Validation errors we produce locally (`InvalidOrder`, `MissingField`)
+/// - Any signing-layer failure (expired/revoked/missing key, corrupt encrypted blob,
+///   policy hash mismatch). These won't fix themselves on retry and a broken key
+///   can otherwise block the queue forever.
+/// - CLOB 4xx responses: the request itself is malformed (tick size, invalid price,
+///   unknown order, etc.) and resubmitting unchanged won't help.
+/// - DB foreign-key violations naming a parent row that will never exist (e.g.
+///   `orders_plan_id_fkey` when the rebalance plan was rolled back or lost).
+///   The intent is orphaned; retrying the insert will never succeed.
+///
+/// Transient (retried) errors: network, generic DB, Redis, 5xx from CLOB, signer service RPC.
+fn is_permanent_order_error(e: &OrderRouterError) -> bool {
+    match e {
+        OrderRouterError::InvalidOrder(_) | OrderRouterError::MissingField(_) => true,
+        OrderRouterError::Signing(_) => true,
+        OrderRouterError::Clob(ClobError::Api { code, .. }) => (400..500).contains(code),
+        OrderRouterError::Database(sqlx::Error::Database(db_err)) => {
+            // Postgres error code 23503 = foreign_key_violation. The only FK an
+            // orders insert can violate is the plan/session_key/token parent —
+            // all of which are append-only from this service's perspective, so
+            // a 23503 here means the parent row was lost (plan rolled back,
+            // migration gap, etc.) and retrying will never succeed.
+            db_err.code().as_deref() == Some("23503")
+        }
+        _ => false,
+    }
+}
 
 /// Run the order intent consumer loop.
 async fn run_order_intent_consumer(
@@ -82,15 +114,14 @@ async fn run_order_intent_consumer(
                         "Failed to process order intent"
                     );
 
-                    // For permanent errors, ACK to avoid infinite retries
-                    // For transient errors, don't ACK (will be retried)
-                    let is_permanent = matches!(
-                        e,
-                        order_router::error::OrderRouterError::InvalidOrder(_)
-                            | order_router::error::OrderRouterError::MissingField(_)
-                    );
-
-                    if is_permanent {
+                    // For permanent errors, ACK to avoid infinite retries.
+                    // For transient errors, don't ACK (will be redelivered).
+                    if is_permanent_order_error(&e) {
+                        tracing::warn!(
+                            error = %e,
+                            client_order_id = %message.intent.client_order_id,
+                            "Permanent error; ACKing intent to unblock queue"
+                        );
                         if let Err(ack_err) = redis_ops::ack_message(
                             &mut redis_conn,
                             redis_ops::ORDER_INTENT_STREAM,
@@ -293,6 +324,7 @@ async fn main() -> anyhow::Result<()> {
     let (shutdown_tx, shutdown_rx1) = broadcast::channel(1);
     let shutdown_rx2 = shutdown_tx.subscribe();
     let shutdown_rx3 = shutdown_tx.subscribe();
+    let shutdown_rx4 = shutdown_tx.subscribe();
 
     // Spawn signal handler
     let shutdown_tx_clone = shutdown_tx.clone();
@@ -338,9 +370,29 @@ async fn main() -> anyhow::Result<()> {
         .await
     });
 
+    // Fill poller: polls Polymarket Data API /trades every few seconds and
+    // emits FillEventV1 for any new trades on our session keys. Needed because
+    // clob_ws only subscribes to /ws/market (public) and we can't rely on
+    // authenticated /ws/user fill streams right now. Publishes to the same
+    // fill_event.v1 Redis stream that clob_ws would — fill_processor is
+    // agnostic to the source.
+    let db_clone4 = db_pool.clone();
+    let redis_conn_for_poller = redis_client.get_multiplexed_async_connection().await?;
+    let poller_handle = tokio::spawn(async move {
+        fill_poller::run(db_clone4, redis_conn_for_poller, shutdown_rx4).await
+    });
+
     // Wait for all tasks
-    let (result1, result2, result3) =
-        tokio::join!(order_intent_handle, fill_event_handle, retry_handle);
+    let (result1, result2, result3, result4) =
+        tokio::join!(order_intent_handle, fill_event_handle, retry_handle, poller_handle);
+
+    // Treat any poller error as non-fatal for the main event loop — better to
+    // keep consuming intents than die because the Data API had a bad minute.
+    if let Err(e) = &result4 {
+        tracing::error!(error = ?e, "Fill poller task ended unexpectedly");
+    } else if let Ok(Err(e)) = &result4 {
+        tracing::error!(error = %e, "Fill poller returned error");
+    }
 
     match (result1, result2, result3) {
         (Ok(Ok(())), Ok(Ok(())), Ok(Ok(()))) => {

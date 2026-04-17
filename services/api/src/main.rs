@@ -111,6 +111,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/session-keys/approve", post(handlers::approve_session_key_exchanges))
         .route("/session-keys/withdraw", post(handlers::withdraw_session_key_funds))
         .route("/discover/recent-trades", get(discover_handlers::discover_recent_trades))
+        .route("/discover/saved-trades", get(discover_handlers::get_saved_trades))
         .route("/discover/trader/:address/profile", get(discover_handlers::get_trader_profile))
         .route("/test/order", post(handlers::place_test_order))
         .route("/debug/relationships", get(handlers::debug_list_all_relationships))

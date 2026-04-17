@@ -193,13 +193,35 @@ pub async fn persist_leader_delta(pool: &PgPool, delta: &LeaderDeltaV1) -> Resul
     Ok(result.rows_affected() > 0)
 }
 
+/// Delete a persisted leader delta by dedup key. Used to roll back after Redis publish
+/// failure so that on the next poll cycle we retry cleanly rather than skip via dedup.
+pub async fn delete_leader_delta(
+    pool: &PgPool,
+    tx_hash: &str,
+    token_id: Option<&str>,
+) -> Result<()> {
+    if let Some(tid) = token_id {
+        sqlx::query("DELETE FROM leader_deltas WHERE tx_hash = $1 AND token_id = $2")
+            .bind(tx_hash)
+            .bind(tid)
+            .execute(pool)
+            .await?;
+    } else {
+        sqlx::query("DELETE FROM leader_deltas WHERE tx_hash = $1 AND token_id IS NULL")
+            .bind(tx_hash)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Lookup market token info from the database.
 /// Returns None if the token doesn't exist.
 pub async fn lookup_market_token(pool: &PgPool, token_id: &str) -> Result<Option<MarketTokenInfo>> {
     let row = sqlx::query(
         r#"
         SELECT mt.token_id, mt.market_id, mt.outcome::text as outcome,
-               m.question
+               m.question, m.neg_risk, m.maker_fee_base_points
         FROM market_tokens mt
         LEFT JOIN markets m ON m.id = mt.market_id
         WHERE mt.token_id = $1
@@ -221,6 +243,8 @@ pub async fn lookup_market_token(pool: &PgPool, token_id: &str) -> Result<Option
             market_id: r.get("market_id"),
             outcome,
             question: r.get("question"),
+            neg_risk: r.try_get("neg_risk").unwrap_or(false),
+            maker_fee_base_points: r.try_get("maker_fee_base_points").unwrap_or(0),
         }
     }))
 }
@@ -232,16 +256,36 @@ pub async fn insert_market_if_not_exists(
     market_id: &str,
     question: Option<&str>,
 ) -> Result<()> {
+    upsert_market_metadata(pool, market_id, question, false, 0).await
+}
+
+/// Upsert market metadata: question, neg_risk flag, and maker fee.
+///
+/// - Question is preserved if already present (COALESCE).
+/// - neg_risk and maker_fee_base_points are always updated — they can change
+///   (rare, but Polymarket has flipped fee on some markets) and must be current
+///   for order_router to build valid EIP-712 signatures and fee fields.
+pub async fn upsert_market_metadata(
+    pool: &PgPool,
+    market_id: &str,
+    question: Option<&str>,
+    neg_risk: bool,
+    maker_fee_base_points: i32,
+) -> Result<()> {
     sqlx::query(
         r#"
-        INSERT INTO markets (id, question)
-        VALUES ($1, $2)
+        INSERT INTO markets (id, question, neg_risk, maker_fee_base_points)
+        VALUES ($1, $2, $3, $4)
         ON CONFLICT (id) DO UPDATE
-          SET question = COALESCE(markets.question, EXCLUDED.question)
+          SET question = COALESCE(markets.question, EXCLUDED.question),
+              neg_risk = EXCLUDED.neg_risk,
+              maker_fee_base_points = EXCLUDED.maker_fee_base_points
         "#,
     )
     .bind(market_id)
     .bind(question)
+    .bind(neg_risk)
+    .bind(maker_fee_base_points)
     .execute(pool)
     .await?;
 

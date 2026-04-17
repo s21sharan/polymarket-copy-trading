@@ -198,6 +198,16 @@ pub async fn persist_rebalance_plan(pool: &PgPool, plan: &RebalancePlanV1) -> Re
     Ok(())
 }
 
+/// Delete a persisted rebalance plan (used to roll back after Redis publish failure so
+/// that on redelivery, is_plan_duplicate returns false and we retry cleanly).
+pub async fn delete_rebalance_plan(pool: &PgPool, plan_id: uuid::Uuid) -> Result<()> {
+    sqlx::query("DELETE FROM rebalance_plans WHERE id = $1")
+        .bind(plan_id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

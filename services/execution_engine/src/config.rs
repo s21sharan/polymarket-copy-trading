@@ -16,6 +16,10 @@ pub const DEFAULT_BOOK_STALE_MS: u64 = 1200;
 /// Default initial wait after requesting token subscriptions, so clob_ws can subscribe and receive first book updates.
 pub const DEFAULT_BOOK_INITIAL_WAIT_MS: u64 = 8000;
 
+/// Default maximum price deviation from book mid (fraction). Orders with
+/// limit/mid ratio outside [1 - threshold, 1 + threshold] are skipped.
+pub const DEFAULT_MAX_PRICE_DEVIATION_FROM_MID: f64 = 0.20;
+
 /// Configuration for the Execution Engine service.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -39,6 +43,10 @@ pub struct Config {
 
     /// Initial wait (ms) after pushing subscribe_tokens, before reading books (gives clob_ws time to subscribe and receive first updates).
     pub book_initial_wait_ms: u64,
+
+    /// Maximum allowed deviation of limit price from book mid price (fraction).
+    /// Orders outside this range are skipped. E.g. 0.20 = skip if > 20% from mid.
+    pub max_price_deviation_from_mid: f64,
 }
 
 impl Config {
@@ -87,6 +95,11 @@ impl Config {
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_BOOK_INITIAL_WAIT_MS);
 
+        let max_price_deviation_from_mid = env::var("MAX_PRICE_DEVIATION_FROM_MID")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_MAX_PRICE_DEVIATION_FROM_MID);
+
         Ok(Self {
             database_url,
             redis_url,
@@ -95,6 +108,7 @@ impl Config {
             max_slippage_bps,
             book_stale_ms,
             book_initial_wait_ms,
+            max_price_deviation_from_mid,
         })
     }
 }

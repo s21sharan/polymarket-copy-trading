@@ -8,7 +8,8 @@ use std::sync::Arc;
 use crate::clob_client::submit_order;
 use crate::db::{
     create_order, get_follower_wallet_address, get_magic_session_credentials_optional,
-    get_relationship_session_key, is_mock_relationship, update_order_status, SessionKeyInfo,
+    get_market_meta_by_token, get_order_by_client_id, get_relationship_session_key,
+    is_mock_relationship, update_order_status, SessionKeyInfo,
 };
 use crate::error::{Result, OrderRouterError};
 use crate::mock_fill_simulator;
@@ -65,24 +66,46 @@ pub async fn process_order_intent<C: ClobClient>(
     {
         Ok(_) => {}
         Err(e) => {
-            // If order already exists (duplicate client_order_id), that's ok - idempotency
+            // On duplicate client_order_id we must NOT blindly treat as idempotent success.
+            // The order may still be in CREATED state (a prior signing attempt crashed
+            // mid-flight), in which case returning REJECTED here permanently abandons it.
+            // Query the existing order's status and decide:
+            //  - CREATED: fall through to retry signing/submission
+            //  - anything else (SIGNED/ACCEPTED/FILLED/REJECTED/EXPIRED): idempotent success
             let error_str = e.to_string();
             if error_str.contains("unique") || error_str.contains("duplicate") {
-                tracing::warn!(
-                    client_order_id = %client_order_id,
-                    "Order already exists, skipping"
-                );
-                // Return early with a dummy result (message will be ACKed by caller)
-                return Ok(OrderSubmitResultV1 {
-                    schema: OrderSubmitResultV1::SCHEMA.to_string(),
-                    client_order_id: intent.client_order_id,
-                    status: OrderStatus::Rejected,
-                    exchange_order_id: None,
-                    submitted_at_ms: Utc::now().timestamp_millis(),
-                    error: Some("Order already exists".to_string()),
-                });
+                match get_order_by_client_id(&db, client_order_id).await? {
+                    Some((_id, status, _size)) => {
+                        if status == "CREATED" {
+                            tracing::warn!(
+                                client_order_id = %client_order_id,
+                                "Order exists in CREATED state (prior attempt failed); retrying"
+                            );
+                            // Fall through to signing path below — do not return.
+                        } else {
+                            tracing::warn!(
+                                client_order_id = %client_order_id,
+                                status = %status,
+                                "Order already exists and was processed; skipping"
+                            );
+                            return Ok(OrderSubmitResultV1 {
+                                schema: OrderSubmitResultV1::SCHEMA.to_string(),
+                                client_order_id: intent.client_order_id,
+                                status: OrderStatus::Rejected,
+                                exchange_order_id: None,
+                                submitted_at_ms: Utc::now().timestamp_millis(),
+                                error: Some(format!("Order already exists in state: {}", status)),
+                            });
+                        }
+                    }
+                    None => {
+                        // Conflict detected but no row found — treat as transient and fail.
+                        return Err(e);
+                    }
+                }
+            } else {
+                return Err(e);
             }
-            return Err(e);
         }
     }
 
@@ -121,9 +144,31 @@ pub async fn process_order_intent<C: ClobClient>(
     // order.signer == API_key.associated_address. Since the session key
     // derives its own CLOB API credentials, using it as both maker and signer
     // satisfies both constraints. Funds (USDC) must be on the session key address.
-    use crate::typed_data_builder::SIGNATURE_TYPE_EOA;
+    use crate::typed_data_builder::{MarketOrderParams, SIGNATURE_TYPE_EOA};
     let signature_type = SIGNATURE_TYPE_EOA;
-    let typed_data = build_typed_data_for_order(intent, signer_address, signer_address, signature_type)?;
+
+    // Per-market: pick the correct exchange (regular vs NegRisk) and fee. The
+    // CLOB validates both — wrong verifying contract → "invalid signature";
+    // wrong fee → "invalid fee rate".
+    let market_meta = get_market_meta_by_token(&db, &intent.token_id).await?;
+    tracing::info!(
+        client_order_id = %client_order_id,
+        token_id = %intent.token_id,
+        neg_risk = market_meta.neg_risk,
+        maker_fee_bps = market_meta.maker_fee_base_points,
+        "Loaded market metadata for order signing"
+    );
+    let market_params = MarketOrderParams {
+        neg_risk: market_meta.neg_risk,
+        fee_rate_bps: market_meta.maker_fee_base_points,
+    };
+    let typed_data = build_typed_data_for_order(
+        intent,
+        signer_address,
+        signer_address,
+        signature_type,
+        market_params,
+    )?;
 
     // 6. Sign the order using session key
     use signing::Signer;

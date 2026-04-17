@@ -5,6 +5,7 @@ pub mod admin_handlers;
 pub mod clob_auth;
 pub mod config;
 pub mod db;
+pub mod discover_db;
 pub mod discover_handlers;
 pub mod error;
 pub mod handlers;

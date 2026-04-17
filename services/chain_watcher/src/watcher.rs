@@ -198,8 +198,37 @@ async fn poll_single_leader(
             continue;
         }
 
-        // Publish to Redis stream
-        let stream_id = redis_ops::publish_leader_delta(redis_conn, &delta).await?;
+        // Advance cursor as soon as the delta is persisted. The delta is idempotent
+        // (UNIQUE on tx_hash + log_index), so even if Redis publish or position updates
+        // fail below, the delta is already stored. On redelivery, the dedup check at
+        // line 150 will skip it. Without advancing latest_ts here, a transient Redis
+        // failure would keep the cursor stuck and re-fetch the same window forever.
+        if activity.timestamp > latest_ts {
+            latest_ts = activity.timestamp;
+        }
+
+        // Publish to Redis stream. If this fails, roll back the DB insert so the next
+        // poll cycle can retry. Otherwise the delta would be in DB but not Redis, and
+        // `is_already_processed_by_dedup_key` would skip it forever.
+        let stream_id = match redis_ops::publish_leader_delta(redis_conn, &delta).await {
+            Ok(id) => id,
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    tx_hash = %tx_hash,
+                    token_id = %token_id,
+                    "Failed to publish delta to Redis; rolling back DB insert"
+                );
+                if let Err(del_err) = db::delete_leader_delta(db_pool, &tx_hash, Some(&token_id)).await {
+                    tracing::error!(
+                        error = %del_err,
+                        tx_hash = %tx_hash,
+                        "Failed to roll back leader_delta after publish error"
+                    );
+                }
+                return Err(e.into());
+            }
+        };
 
         // Update position cache
         redis_ops::update_position_cache(
@@ -215,10 +244,6 @@ async fn poll_single_leader(
         db::upsert_position(db_pool, wallet_addr, &token_id, amount_delta, 0).await?;
 
         new_count += 1;
-
-        if activity.timestamp > latest_ts {
-            latest_ts = activity.timestamp;
-        }
 
         tracing::info!(
             leader_id = %leader_id,

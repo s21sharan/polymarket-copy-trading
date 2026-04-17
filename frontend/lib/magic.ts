@@ -7,7 +7,7 @@ let resolvedRpcUrl: string | null = null;
 /**
  * Polygon RPC URL for Magic Link provider.
  *
- * Default: https://polygon-rpc.com (public RPC, low rate limits)
+ * Default: https://polygon-bor-rpc.publicnode.com (public RPC, low rate limits)
  *
  * For higher rate limits, use a premium provider:
  * - Alchemy: https://polygon-mainnet.g.alchemy.com/v2/YOUR_API_KEY
@@ -17,10 +17,10 @@ let resolvedRpcUrl: string | null = null;
  * Set NEXT_PUBLIC_POLYGON_RPC_URL in your .env.local file.
  */
 export const POLYGON_RPC_URL =
-  process.env.NEXT_PUBLIC_POLYGON_RPC_URL ?? "https://polygon-rpc.com";
+  process.env.NEXT_PUBLIC_POLYGON_RPC_URL ?? "https://polygon-bor-rpc.publicnode.com";
 
 export const POLYGON_RPC_FALLBACK_URL =
-  process.env.NEXT_PUBLIC_POLYGON_RPC_FALLBACK_URL ?? "https://polygon-rpc.com";
+  process.env.NEXT_PUBLIC_POLYGON_RPC_FALLBACK_URL ?? "https://polygon-bor-rpc.publicnode.com";
 
 /**
  * Probes the primary RPC URL; returns it if reachable, otherwise the fallback.

@@ -244,7 +244,10 @@ async fn process_delta(
             continue;
         }
 
-        // Publish to Redis stream
+        // Publish to Redis stream. If publish fails, we must NOT leave the plan in the
+        // DB — otherwise `is_plan_duplicate` will return true on redelivery and skip,
+        // resulting in silent data loss. Roll back the DB insert and propagate the
+        // error so the caller does not ACK the delta.
         match redis_ops::publish_rebalance_plan(redis_conn, &plan).await {
             Ok(stream_id) => {
                 tracing::info!(
@@ -257,9 +260,16 @@ async fn process_delta(
                 tracing::error!(
                     error = %e,
                     plan_id = %plan.plan_id,
-                    "Failed to publish plan to stream"
+                    "Failed to publish plan; rolling back DB insert and retrying"
                 );
-                // Plan is persisted in DB, so downstream can recover
+                if let Err(del_err) = db::delete_rebalance_plan(db_pool, plan.plan_id).await {
+                    tracing::error!(
+                        error = %del_err,
+                        plan_id = %plan.plan_id,
+                        "Failed to roll back plan after publish error; manual cleanup required"
+                    );
+                }
+                return Err(e);
             }
         }
     }

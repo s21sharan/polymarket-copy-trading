@@ -40,10 +40,33 @@ pub const SIGNATURE_TYPE_POLY_PROXY: u8 = 1;
 /// Reference: https://github.com/Polymarket/magic-safe-builder-example/blob/main/hooks/useClobClient.ts
 pub const SIGNATURE_TYPE_GNOSIS_SAFE: u8 = 2;
 
+/// Per-market inputs for building a signed order. These come from the
+/// `markets` table (populated by chain_watcher from Polymarket's CLOB /
+/// Gamma APIs) and must match what the CLOB expects for the target market:
+///   * `neg_risk` picks the EIP-712 `verifyingContract` (regular vs NegRisk).
+///   * `fee_rate_bps` must equal `markets.maker_base_fee` or the CLOB
+///     returns "invalid fee rate".
+#[derive(Debug, Clone, Copy)]
+pub struct MarketOrderParams {
+    pub neg_risk: bool,
+    pub fee_rate_bps: i32,
+}
+
+impl Default for MarketOrderParams {
+    fn default() -> Self {
+        Self {
+            neg_risk: false,
+            fee_rate_bps: DEFAULT_FEE_RATE_BPS as i32,
+        }
+    }
+}
+
 /// Build EIP-712 typed data for a Polymarket order.
 ///
 /// The order format follows Polymarket's CTF Exchange specification:
-/// - Domain: "Polymarket CTF Exchange" v1 on Polygon (chainId 137)
+/// - Domain: "Polymarket CTF Exchange" v1 on Polygon (chainId 137).
+///   `verifyingContract` is the regular CTF Exchange, OR the NegRisk CTF
+///   Exchange when `market_params.neg_risk = true`.
 /// - Order struct with 12 fields including maker/taker amounts, expiration, etc.
 ///
 /// # Arguments
@@ -53,11 +76,13 @@ pub const SIGNATURE_TYPE_GNOSIS_SAFE: u8 = 2;
 /// * `signature_type` - The signature type: 0 (EOA), 1 (POLY_PROXY), or 2 (GNOSIS_SAFE).
 ///   Use `SIGNATURE_TYPE_GNOSIS_SAFE` (2) for Magic Safe users where maker != signer.
 ///   Use `SIGNATURE_TYPE_EOA` (0) for direct EOA wallets.
+/// * `market_params` - Per-market fee + neg_risk flag (from DB market metadata).
 pub fn build_typed_data_for_order(
     intent: &OrderIntentV1,
     follower_wallet: &str,
     signer_address: &str,
     signature_type: u8,
+    market_params: MarketOrderParams,
 ) -> Result<TypedData> {
     // Convert side to uint8 (0 = BUY, 1 = SELL)
     let side: u8 = match intent.side {
@@ -80,13 +105,21 @@ pub fn build_typed_data_for_order(
     // GTC orders require expiration = 0
     let expiration = 0;
 
+    // Route to the correct exchange contract. NegRisk markets use a different
+    // verifying contract; signing against the wrong one yields "invalid signature".
+    let verifying_contract = if market_params.neg_risk {
+        NEG_RISK_EXCHANGE_ADDRESS
+    } else {
+        EXCHANGE_ADDRESS
+    };
+
     // Build the EIP-712 typed data
     let typed_data = TypedData {
         domain: serde_json::json!({
             "name": "Polymarket CTF Exchange",
             "version": "1",
             "chainId": 137,
-            "verifyingContract": EXCHANGE_ADDRESS
+            "verifyingContract": verifying_contract
         }),
         types: serde_json::json!({
             "EIP712Domain": [
@@ -120,7 +153,7 @@ pub fn build_typed_data_for_order(
             "takerAmount": taker_amount.to_string(),
             "expiration": expiration.to_string(),
             "nonce": "0",
-            "feeRateBps": DEFAULT_FEE_RATE_BPS.to_string(),
+            "feeRateBps": market_params.fee_rate_bps.to_string(),
             "side": side,
             "signatureType": signature_type
         }),
@@ -131,30 +164,44 @@ pub fn build_typed_data_for_order(
 
 /// Calculate maker and taker amounts based on order side.
 ///
-/// For BUY orders:
-/// - makerAmount = size * price (USDC being spent)
-/// - takerAmount = size (tokens being received)
+/// Polymarket validates the effective price `usdc_amount / token_amount` against the
+/// market's tick grid (default 0.01). Naively truncating `size * price * 1e6` to u128
+/// produces off-tick ratios (e.g. 30.82546 × 0.21 × 1e6 = 6473346.66 → 6473346, giving
+/// effective price 0.20999998 → CLOB returns "breaks minimum tick size rule"). To
+/// stay on-tick we snap `token_amount` to a multiple of `1e6 / 100 = 10_000` and
+/// derive `usdc_amount` via exact integer arithmetic (`price_in_ticks * token_amount
+/// / 100`). That guarantees the ratio is exactly a multiple of 0.01.
 ///
-/// For SELL orders:
-/// - makerAmount = size (tokens being sold)
-/// - takerAmount = size * price (USDC being received)
+/// For BUY orders: makerAmount = USDC spent, takerAmount = tokens received.
+/// For SELL orders: makerAmount = tokens sold, takerAmount = USDC received.
 fn calculate_amounts(size: Decimal, price: Decimal, side: &Side) -> (u128, u128) {
-    let scale_usdc = Decimal::from(10u64.pow(USDC_DECIMALS));
+    // 0.01 tick → 100 ticks per unit. Assumes Polymarket's standard tick; the
+    // execution engine also rounds prices to this grid (order_intent_generator).
+    const TICKS_PER_UNIT: u128 = 100;
+
     let scale_token = Decimal::from(10u64.pow(TOKEN_DECIMALS));
 
+    // Raw token quantity in 6-decimal units, then snapped down to the largest
+    // multiple of `scale_token / TICKS_PER_UNIT` so the price ratio lands
+    // exactly on the tick grid. The shaved remainder is < 0.0001 tokens
+    // (~fractions of a cent), well below minimum_order_size.
+    let raw_token = (size * scale_token).to_u128().unwrap_or(0);
+    let tick_denom = (10u128.pow(TOKEN_DECIMALS)) / TICKS_PER_UNIT; // 10_000
+    let token_amount = (raw_token / tick_denom) * tick_denom;
+
+    // price expressed as integer in tick units (e.g. 0.21 → 21). price must already
+    // be on the tick grid — execution_engine's `round_to_tick` guarantees this.
+    let price_in_ticks = (price * Decimal::from(TICKS_PER_UNIT))
+        .round()
+        .to_u128()
+        .unwrap_or(0);
+
+    // Exact integer multiplication: usdc_amount / token_amount == price_in_ticks / 100.
+    let usdc_amount = price_in_ticks * token_amount / TICKS_PER_UNIT;
+
     match side {
-        Side::Buy => {
-            // Buying tokens: pay USDC, receive tokens
-            let usdc_amount = (size * price * scale_usdc).to_u128().unwrap_or(0);
-            let token_amount = (size * scale_token).to_u128().unwrap_or(0);
-            (usdc_amount, token_amount)
-        }
-        Side::Sell => {
-            // Selling tokens: pay tokens, receive USDC
-            let token_amount = (size * scale_token).to_u128().unwrap_or(0);
-            let usdc_amount = (size * price * scale_usdc).to_u128().unwrap_or(0);
-            (token_amount, usdc_amount)
-        }
+        Side::Buy => (usdc_amount, token_amount),  // pay USDC, receive tokens
+        Side::Sell => (token_amount, usdc_amount), // pay tokens, receive USDC
     }
 }
 
@@ -206,6 +253,7 @@ mod tests {
         let signer = "0xabcdef1234567890abcdef1234567890abcdef12";
         let typed_data = build_typed_data_for_order(
             &intent, wallet, signer, SIGNATURE_TYPE_GNOSIS_SAFE,
+            MarketOrderParams::default(),
         ).unwrap();
 
         // Verify domain
@@ -271,6 +319,7 @@ mod tests {
         let wallet = "0x1234567890123456789012345678901234567890";
         let typed_data = build_typed_data_for_order(
             &intent, wallet, wallet, SIGNATURE_TYPE_EOA,
+            MarketOrderParams::default(),
         ).unwrap();
 
         // Verify signatureType is EOA (0) for direct wallet users
@@ -301,6 +350,7 @@ mod tests {
         // For this test, use same address for signer (simulating EOA user)
         let typed_data = build_typed_data_for_order(
             &intent, wallet, wallet, SIGNATURE_TYPE_EOA,
+            MarketOrderParams::default(),
         ).unwrap();
 
         assert_eq!(
@@ -310,33 +360,153 @@ mod tests {
     }
 
     #[test]
+    fn test_build_typed_data_neg_risk_uses_neg_risk_exchange() {
+        let intent = OrderIntentV1 {
+            schema: "OrderIntentV1".to_string(),
+            client_order_id: Uuid::new_v4(),
+            plan_id: Uuid::new_v4(),
+            relationship_id: Uuid::new_v4(),
+            market_id: "mkt_123".to_string(),
+            token_id: "12345".to_string(),
+            side: clob::Side::Buy,
+            size: dec!(5),
+            order_type: clob::OrderType::Gtc,
+            limit_price: dec!(0.50),
+            max_slippage_bps: 75,
+            expires_at_ms: 1730000002500,
+        };
+
+        let wallet = "0x1111111111111111111111111111111111111111";
+        let typed_data = build_typed_data_for_order(
+            &intent, wallet, wallet, SIGNATURE_TYPE_EOA,
+            MarketOrderParams { neg_risk: true, fee_rate_bps: 0 },
+        ).unwrap();
+
+        assert_eq!(
+            typed_data.domain.get("verifyingContract").unwrap().as_str().unwrap(),
+            NEG_RISK_EXCHANGE_ADDRESS,
+        );
+    }
+
+    #[test]
+    fn test_build_typed_data_regular_uses_regular_exchange() {
+        let intent = OrderIntentV1 {
+            schema: "OrderIntentV1".to_string(),
+            client_order_id: Uuid::new_v4(),
+            plan_id: Uuid::new_v4(),
+            relationship_id: Uuid::new_v4(),
+            market_id: "mkt_123".to_string(),
+            token_id: "12345".to_string(),
+            side: clob::Side::Buy,
+            size: dec!(5),
+            order_type: clob::OrderType::Gtc,
+            limit_price: dec!(0.50),
+            max_slippage_bps: 75,
+            expires_at_ms: 1730000002500,
+        };
+
+        let wallet = "0x1111111111111111111111111111111111111111";
+        let typed_data = build_typed_data_for_order(
+            &intent, wallet, wallet, SIGNATURE_TYPE_EOA,
+            MarketOrderParams { neg_risk: false, fee_rate_bps: 0 },
+        ).unwrap();
+
+        assert_eq!(
+            typed_data.domain.get("verifyingContract").unwrap().as_str().unwrap(),
+            EXCHANGE_ADDRESS,
+        );
+    }
+
+    #[test]
+    fn test_build_typed_data_embeds_fee_rate_bps() {
+        let intent = OrderIntentV1 {
+            schema: "OrderIntentV1".to_string(),
+            client_order_id: Uuid::new_v4(),
+            plan_id: Uuid::new_v4(),
+            relationship_id: Uuid::new_v4(),
+            market_id: "mkt_123".to_string(),
+            token_id: "12345".to_string(),
+            side: clob::Side::Buy,
+            size: dec!(5),
+            order_type: clob::OrderType::Gtc,
+            limit_price: dec!(0.50),
+            max_slippage_bps: 75,
+            expires_at_ms: 1730000002500,
+        };
+
+        let wallet = "0x1111111111111111111111111111111111111111";
+        let typed_data = build_typed_data_for_order(
+            &intent, wallet, wallet, SIGNATURE_TYPE_EOA,
+            MarketOrderParams { neg_risk: false, fee_rate_bps: 1000 },
+        ).unwrap();
+
+        // Fee rate must be embedded in the signed message; it's also what
+        // clob_client.rs reads to populate the request body's feeRateBps field.
+        assert_eq!(
+            typed_data.message.get("feeRateBps").unwrap().as_str().unwrap(),
+            "1000",
+        );
+    }
+
+    #[test]
     fn test_calculate_amounts_buy() {
-        // Buy 10 tokens at $0.50 each
+        // Buy 10 tokens at $0.50 each. Integer sizes align to the tick grid
+        // so no truncation happens — amounts match the naive formula.
         let (maker_amount, taker_amount) = calculate_amounts(
             dec!(10),
             dec!(0.50),
             &Side::Buy,
         );
-
-        // makerAmount = 10 * 0.50 * 1e6 = 5,000,000 (USDC)
-        assert_eq!(maker_amount, 5_000_000);
-        // takerAmount = 10 * 1e6 = 10,000,000 (tokens)
-        assert_eq!(taker_amount, 10_000_000);
+        assert_eq!(maker_amount, 5_000_000);   // 10 * 0.50 * 1e6 USDC
+        assert_eq!(taker_amount, 10_000_000);  // 10 * 1e6 tokens
     }
 
     #[test]
     fn test_calculate_amounts_sell() {
-        // Sell 10 tokens at $0.75 each
+        // Sell 10 tokens at $0.75 each.
         let (maker_amount, taker_amount) = calculate_amounts(
             dec!(10),
             dec!(0.75),
             &Side::Sell,
         );
+        assert_eq!(maker_amount, 10_000_000);  // tokens
+        assert_eq!(taker_amount, 7_500_000);   // USDC
+    }
 
-        // makerAmount = 10 * 1e6 = 10,000,000 (tokens)
-        assert_eq!(maker_amount, 10_000_000);
-        // takerAmount = 10 * 0.75 * 1e6 = 7,500,000 (USDC)
-        assert_eq!(taker_amount, 7_500_000);
+    #[test]
+    fn test_calculate_amounts_snaps_to_tick_grid_on_fractional_size() {
+        // Regression: 30.82546 tokens @ $0.21 previously produced
+        // makerAmount=6473346, takerAmount=30825460 → effective price
+        // 0.20999998 which CLOB rejects ("breaks minimum tick size rule: 0.01").
+        //
+        // The fix snaps takerAmount to a multiple of 10_000 (= 1e6 / 100 ticks)
+        // and derives makerAmount via exact integer math.
+        let (maker_amount, taker_amount) = calculate_amounts(
+            dec!(30.82546),
+            dec!(0.21),
+            &Side::Buy,
+        );
+
+        // takerAmount snapped down from 30_825_460 → 30_820_000 (multiple of 10_000).
+        assert_eq!(taker_amount % 10_000, 0, "takerAmount must be on tick grid");
+        // makerAmount is exactly 21 (ticks) * taker / 100.
+        assert_eq!(maker_amount, 21 * taker_amount / 100);
+        // Ratio is exactly 0.21 at 6-decimal precision — i.e. effective price is on-tick.
+        let scale = 10_000_000_000u128; // 1e10 for 10-digit precision
+        assert_eq!(maker_amount * scale / taker_amount, (21 * scale) / 100);
+    }
+
+    #[test]
+    fn test_calculate_amounts_sell_snaps_to_tick_grid() {
+        // Same rule for SELL.
+        let (maker_amount, taker_amount) = calculate_amounts(
+            dec!(30.82546),
+            dec!(0.21),
+            &Side::Sell,
+        );
+        // For SELL: makerAmount = tokens (snapped), takerAmount = USDC.
+        assert_eq!(maker_amount % 10_000, 0);
+        assert_eq!(taker_amount, 21 * maker_amount / 100);
     }
 
     #[test]

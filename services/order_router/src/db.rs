@@ -336,6 +336,50 @@ pub async fn get_follower_wallet_address(
     Ok(wallet_addr)
 }
 
+/// Per-market metadata required to build a valid Polymarket order.
+#[derive(Debug, Clone)]
+pub struct MarketOrderMeta {
+    /// True when the market is matched on the NegRisk CTF Exchange. Determines
+    /// which contract address is used as `verifyingContract` in the EIP-712 domain.
+    pub neg_risk: bool,
+    /// Maker fee in basis points. Must match what the CLOB expects for this
+    /// market or the order is rejected with "invalid fee rate".
+    pub maker_fee_base_points: i32,
+}
+
+/// Look up market metadata for a token. Falls back to safe defaults
+/// (regular exchange, zero fee) when the token/market is not cached yet —
+/// chain_watcher populates these the first time it sees a leader trade
+/// on that market, so new markets will be correct by the time a real
+/// leader trade triggers an order for them.
+pub async fn get_market_meta_by_token(
+    pool: &PgPool,
+    token_id: &str,
+) -> Result<MarketOrderMeta> {
+    let row = sqlx::query(
+        r#"
+        SELECT m.neg_risk, m.maker_fee_base_points
+        FROM market_tokens mt
+        JOIN markets m ON m.id = mt.market_id
+        WHERE mt.token_id = $1
+        "#,
+    )
+    .bind(token_id)
+    .fetch_optional(pool)
+    .await?;
+
+    match row {
+        Some(r) => Ok(MarketOrderMeta {
+            neg_risk: r.try_get("neg_risk").unwrap_or(false),
+            maker_fee_base_points: r.try_get("maker_fee_base_points").unwrap_or(0),
+        }),
+        None => Ok(MarketOrderMeta {
+            neg_risk: false,
+            maker_fee_base_points: 0,
+        }),
+    }
+}
+
 /// Insert a fill record.
 pub async fn insert_fill(
     pool: &PgPool,

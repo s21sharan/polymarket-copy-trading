@@ -129,6 +129,7 @@ pub async fn run(
                         crate::error::ExecutionEngineError::Database(sqlx::Error::PoolClosed)
                             | crate::error::ExecutionEngineError::Database(sqlx::Error::Io(_))
                             | crate::error::ExecutionEngineError::Redis(_)
+                            | crate::error::ExecutionEngineError::PlanUnprocessed { .. }
                     );
 
                     if is_retryable {
@@ -197,6 +198,7 @@ async fn process_plan(
     let mut intents_published = 0usize;
     let mut resolved_skipped = 0usize;
     let mut liquidity_skipped = 0usize;
+    let mut price_deviation_skipped = 0usize;
 
     // Fetch risk limits once per plan (for min_liquidity skip and risk checker).
     let risk_limits = get_risk_limits(db_pool, relationship_id).await?;
@@ -260,8 +262,27 @@ async fn process_plan(
         }
     }
 
-    // Process each target (book from clob_ws, resolution from WS market_resolved in Redis)
-    for target in &plan.targets {
+    // Sort targets ascending by estimated USDC cost (smallest first). This is a
+    // greedy knapsack heuristic: if the follower's CLOB balance can only cover N
+    // of M orders, emitting cheap orders first maximizes how many fit before the
+    // balance is exhausted. Without this, a large backlog position (e.g. $6.47
+    // WTI) gets submitted first and blocks smaller current-trade orders.
+    let mut sorted_indices: Vec<(usize, Decimal)> = Vec::with_capacity(plan.targets.len());
+    for (idx, target) in plan.targets.iter().enumerate() {
+        let est_cost = match redis_ops::get_book_cache(redis_conn, &target.token_id).await? {
+            Some(book) => {
+                let price = book.mid_price().unwrap_or(Decimal::ONE);
+                target.desired_delta.abs() * price
+            }
+            None => Decimal::from(999_999), // no book → sort last
+        };
+        sorted_indices.push((idx, est_cost));
+    }
+    sorted_indices.sort_by(|a, b| a.1.cmp(&b.1));
+
+    // Process each target in cost-ascending order.
+    for &(target_idx, _) in &sorted_indices {
+        let target = &plan.targets[target_idx];
         // Skip resolved markets (from CLOB WS market_resolved message)
         if redis_ops::is_token_resolved(redis_conn, &target.token_id).await? {
             resolved_skipped += 1;
@@ -356,13 +377,40 @@ async fn process_plan(
                     &book,
                     config.max_slippage_bps,
                     config.book_stale_ms,
+                    config.max_price_deviation_from_mid,
                 ) {
                     Ok(i) => i,
-                    Err(ExecutionEngineError::BookStale { .. }) => {
+                    Err(ExecutionEngineError::PriceDeviationTooLarge(detail)) => {
+                        price_deviation_skipped += 1;
+                        tracing::info!(
+                            token_id = %target.token_id,
+                            detail = %detail,
+                            "Limit price too far from mid, skipping target"
+                        );
+                        continue;
+                    }
+                    Err(ExecutionEngineError::BookStale { age_ms, threshold_ms }) => {
                         tracing::debug!(
                             token_id = %target.token_id,
-                            "Book stale (clob_ws will refresh); skipping target"
+                            age_ms = age_ms,
+                            threshold_ms = threshold_ms,
+                            "Book stale, requesting refresh from clob_ws and skipping target"
                         );
+                        // Explicitly request clob_ws to refresh this token's book subscription.
+                        // Without this, low-volume markets may never push a new WS update and
+                        // the book would stay stale indefinitely.
+                        if let Err(e) = redis_ops::push_subscribe_tokens(
+                            redis_conn,
+                            &[target.token_id.clone()],
+                        )
+                        .await
+                        {
+                            tracing::warn!(
+                                error = %e,
+                                token_id = %target.token_id,
+                                "Failed to request book refresh"
+                            );
+                        }
                         continue;
                     }
                     Err(e) => {
@@ -419,10 +467,22 @@ async fn process_plan(
         missing_book = missing_book,
         resolved_skipped = resolved_skipped,
         liquidity_skipped = liquidity_skipped,
+        price_deviation_skipped = price_deviation_skipped,
         risk_rejected = risk_rejected,
         intents_published = intents_published,
         "Plan processed"
     );
+
+    // If we published zero intents AND there were targets with missing books, treat as
+    // retryable so the plan is re-delivered once clob_ws populates the book cache.
+    // If all zero-intent cases were legitimate (resolved/low-liquidity/risk-rejected),
+    // return Ok so the plan is ACKed and not reprocessed.
+    if intents_published == 0 && missing_book > 0 {
+        return Err(ExecutionEngineError::PlanUnprocessed {
+            targets_total: plan.targets.len(),
+            missing_book,
+        });
+    }
 
     Ok(())
 }

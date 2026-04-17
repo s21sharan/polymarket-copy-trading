@@ -131,6 +131,9 @@ services:
       - DATABASE_URL=${DATABASE_URL}
       - REDIS_URL=redis://redis:6379
       - CONSUMER_NAME=execution_engine
+      # Low-volume Polymarket books often don't push fresh WS updates every
+      # 1.2s. Treat books as fresh for up to 1h so quiet markets still execute.
+      - BOOK_STALE_MS=3600000
       - RUST_LOG=${RUST_LOG:-info}
     depends_on:
       redis:

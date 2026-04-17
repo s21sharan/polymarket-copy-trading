@@ -4,6 +4,7 @@ pub mod clob_client;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod fill_poller;
 pub mod fill_processor;
 pub mod mock_fill_simulator;
 pub mod order_processor;
