@@ -405,3 +405,60 @@ pub struct WithdrawSessionKeyResponse {
     pub amount: String,
     pub message: String,
 }
+
+// ── Portfolio endpoint types ──────────────────────────────────────────
+
+/// A single position from Polymarket, enriched for the dashboard.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortfolioPosition {
+    pub asset: String,
+    pub condition_id: String,
+    pub title: String,
+    pub outcome: String,
+    pub outcome_index: i32,
+    pub size: f64,
+    pub avg_price: f64,
+    pub cur_price: f64,
+    pub current_value: f64,
+    pub initial_value: f64,
+    pub unrealized_pnl: f64,
+    pub realized_pnl: f64,
+    pub total_pnl: f64,
+}
+
+/// An order with market context for the dashboard activity feed.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortfolioOrder {
+    pub id: Uuid,
+    pub token_id: String,
+    pub market_question: Option<String>,
+    pub outcome: Option<String>,
+    pub side: String,
+    pub size: f64,
+    pub limit_price: f64,
+    pub status: String,
+    pub filled_size: f64,
+    pub avg_fill_price: Option<f64>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Aggregated portfolio summary.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortfolioSummary {
+    pub total_value: f64,
+    pub total_unrealized_pnl: f64,
+    pub total_realized_pnl: f64,
+    pub total_pnl: f64,
+    pub position_count: usize,
+    pub allocation_usdc: f64,
+}
+
+/// Full portfolio response for the dashboard.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortfolioResponse {
+    pub session_key_address: Option<String>,
+    pub positions: Vec<PortfolioPosition>,
+    pub orders: Vec<PortfolioOrder>,
+    pub summary: PortfolioSummary,
+}
