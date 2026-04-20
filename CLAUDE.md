@@ -54,6 +54,20 @@ api::discover_handlers   /discover/recent-trades → filter by min_usdc
 Frontend Discover page   ← /discover/saved-trades for historical archive
 ```
 
+### Leaderboard / Trader Discovery Pipeline
+
+```
+Polymarket Leaderboard API (/v1/leaderboard per category)
+    ↓ fetch OVERALL(600) + POLITICS/SPORTS/CRYPTO/ECONOMICS/CULTURE/TECH(150 each)
+leaderboard_fetcher  deduplicates by wallet, tags primary_category, filters pnl > 0
+    ↓ upsert to trader_profiles
+PolyVision API       /v1/score/{wallet} → copy_score, tier, red_flags, recommendation
+    ↓                /v1/analyze/{wallet}?mode=quick → ROI, sortino, max_drawdown, track_record_days
+leaderboard_db       update_trader_enrichment + refresh_copiers_counts from copy_relationships
+    ↓
+GET /leaderboard     ?category=CRYPTO&sort_by=roi&limit=50 → frontend Leaders page
+```
+
 ### Workspace
 
 **Shared Crates** (`crates/`):
@@ -96,20 +110,28 @@ Frontend Discover page   ← /discover/saved-trades for historical archive
 
 Supabase Postgres via sqlx. **Use port 5432 (session pooler) + `statement_cache_capacity(0)` for PgBouncer compat.** Port 6543 (txn pooler) causes "prepared statement already exists" errors.
 
-Key tables: `users`, `wallets`, `leaders`, `copy_relationships`, `session_keys`, `positions`, `orders`, `fills`, `rebalance_plans`, `leader_deltas`, `daily_risk`, `markets` (includes `neg_risk` + `maker_fee_base_points` — used by order_router to build valid EIP-712 orders), `market_tokens`, `whale_trades`.
+Key tables: `users`, `wallets`, `leaders`, `copy_relationships`, `session_keys`, `positions`, `orders`, `fills`, `rebalance_plans`, `leader_deltas`, `daily_risk`, `markets` (includes `neg_risk` + `maker_fee_base_points` — used by order_router to build valid EIP-712 orders), `market_tokens`, `whale_trades`, `trader_profiles`.
 
 ---
 
 ## Polymarket External APIs
 
-All free, no auth required:
+Free Polymarket APIs (no auth):
 
 | API | Base URL | Used By | Purpose |
 |-----|----------|---------|---------|
-| Data API | `data-api.polymarket.com` | chain_watcher, api | Trade history, positions, global trades |
+| Data API | `data-api.polymarket.com` | chain_watcher, api | Trade history, positions, global trades, leaderboard |
 | CLOB REST | `clob.polymarket.com` | order_router | Order submission |
 | CLOB WebSocket | `wss://ws-subscriptions-clob.polymarket.com/ws/market` | clob_ws | Order book, trades, fills |
 | Gamma API | `gamma-api.polymarket.com` | chain_watcher | Market metadata (question, condition ID) |
+
+Authenticated third-party:
+
+| API | Base URL | Used By | Purpose |
+|-----|----------|---------|---------|
+| PolyVision | `api.polyvisionx.com` | leaderboard_fetcher | Trader scoring, enrichment (score, tier, red_flags, ROI, sharpe) |
+
+**PolyVision auth**: Bearer token via `POLYVISION_API_KEY` env var. Trial tier (~10 req/min rate limit, 6h cache). Key endpoints: `/v1/score/{wallet}` (compact), `/v1/analyze/{wallet}?mode=quick` (full). `/v1/analyze` only called for traders with score >= 5 to conserve quota.
 
 **Global trades endpoint** (used by discover): `GET data-api.polymarket.com/trades?limit=1000&offset=N`
 - Max offset 3000 → ~4000 trades reachable (~2 min rolling window)
@@ -130,6 +152,12 @@ All free, no auth required:
 - `POST /leaders/by-address`
 - `GET /leaders/:id/deltas`
 - `GET /leaders/:id/quality` — HFT detection
+
+**Leaderboard (trader discovery):**
+- `GET /leaderboard?category=CRYPTO&sort_by=roi&min_pnl=1000&limit=50&offset=0` — Paginated, filtered, sorted trader profiles
+  - `category`: OVERALL (all), POLITICS, SPORTS, CRYPTO, ECONOMICS, CULTURE, TECH
+  - `sort_by`: pnl, roi, win_rate, sharpe, copy_score, copiers, trade_count (default: pnl)
+- `POST /leaderboard/sync` — Background job: fetch Polymarket leaderboard across all categories, enrich via PolyVision, store in `trader_profiles`
 
 **Copy relationships:**
 - `POST /copy` | `GET /copy?follower_wallet=X` | `PATCH /copy/:id` | `DELETE /copy/:id`
@@ -218,6 +246,7 @@ Recurring gotchas and how the pipeline handles them:
 - **Frontend SessionKeyModule**: Enabled via Safe Protocol Kit (ethers v6) in `frontend/lib/safeEnableModule.ts`. Rest of frontend uses ethers v5; v6 is dynamic-imported only when module is enabled.
 - **Gas tank**: `GAS_TANK_PRIVATE_KEY` funds new session keys with 0.1 POL on first use (`api::onchain_tx::ensure_gas`). Keep ~1 POL on the derived address; each new session key costs one drip.
 - **Polymarket exchange contracts**: regular CTF Exchange `0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E`; NegRisk CTF Exchange `0xC5d563A36AE78145C45a50134d48A1215220f80a`. Both are pre-approved by session keys during `/session-keys/approve`.
+- **Frontend shared files**: `frontend/lib/api.ts` is imported by 10+ components. NEVER rewrite it — only append new exports at the end. Same applies to `frontend/styles/globals.css`. Use `git checkout main -- <file>` to restore if accidentally overwritten.
 
 ## Known Gotchas
 
@@ -229,6 +258,9 @@ Recurring gotchas and how the pipeline handles them:
 - **Silent execution_engine skips**: If `targets_with_book > 0` but `intents_published = 0` and all skip counters (resolved/liquidity/risk) are zero, the cause is a `BookStale` or `generate_order_intent` error that only logs at DEBUG. Bump `RUST_LOG=debug` on execution_engine to see.
 - **Copy relationship defaults too strict for small allocations**: `min_liquidity_usdc` defaults to $500 via `services/api/src/handlers.rs:244`, but `PATCH /copy/:id` doesn't expose this field — if you need to change it, go via DB. Scale it to allocation size (e.g. $10 for a $9 bankroll).
 - **RPC replication race on Alchemy**: after `wait_for_tx` returns success, a subsequent `eth_sendRawTransaction` can be routed to a slightly-lagging Alchemy backend node that sees the prior tx as not-yet-applied. Retrying once after a short sleep resolves it.
+- **Polymarket leaderboard `rank` is a string**: The `/v1/leaderboard` API returns `"rank": "1"` (string), not `"rank": 1` (int). Custom serde deserializer in `leaderboard_fetcher.rs` handles this.
+- **PolyVision rate limits**: Trial tier allows ~10 req/min. `leaderboard_fetcher` uses concurrency=1, 3s delay, retry on 429. Enriching 948 traders takes ~48 min.
+- **`frontend/lib/api.ts` is shared by many components**: Never fully rewrite this file — `RelationshipSetup`, `RelationshipsList`, `SessionKeyManager`, `OrderHistory`, etc. all import from it. Only append new types/functions at the end.
 
 ---
 
@@ -270,3 +302,7 @@ Debugged live Polymarket trade flow end-to-end for the first time and found/fixe
 - `min_liquidity_usdc` default of $500 is too strict for small bankrolls; scale it to allocation. `PATCH /copy/:id` doesn't expose the field yet (`services/api/src/types.rs:97`), so DB-direct update for now.
 - Frontend `useFundSessionKey.ts` re-checks Safe balance on authorize retry without considering whether the session key is already funded — produces misleading "Insufficient USDC.e in Safe" when recovering from a partial-state failure.
 - `clob_ws` user-channel gap: `/ws/user` (authenticated, per-session-key) is not implemented. `fill_poller` compensates via Data API polling (~5s latency). Proper `/ws/user` integration would give sub-second fill detection and allow raising `MAX_RETRIES_PER_WINDOW` back to 5.
+
+### 2026-04-20 — Leaderboard & Trader Discovery Pipeline
+
+Scraped 948 profitable traders across 7 Polymarket categories, enriched via PolyVision `/v1/score` + `/v1/analyze`, stored in `trader_profiles` with `primary_category` tagging. Frontend Leaders page with category filter pills, sort dropdown (PnL/ROI/Win Rate/Sharpe/Copy Score/Copiers), tier badges, red flags. New modules: `leaderboard_fetcher.rs`, `leaderboard_db.rs`, `leaderboard_handlers.rs`. Migration: `20260420000001_trader_profiles_enrich.sql`. `POST /leaderboard/sync` triggers background enrichment. Key fix: Polymarket returns `rank` as string — custom serde deserializer. PolyVision trial tier ~10 req/min — concurrency=1, 3s delay.
