@@ -1405,6 +1405,89 @@ pub async fn get_leader_delta_timestamps(
     Ok(timestamps)
 }
 
+/// Get the session key Ethereum address for a relationship.
+/// Returns None if the relationship has no session key.
+pub async fn get_session_key_address(
+    pool: &PgPool,
+    relationship_id: Uuid,
+) -> Result<Option<String>> {
+    let addr: Option<String> = sqlx::query_scalar(
+        r#"
+        SELECT sk.public_key
+        FROM copy_relationships cr
+        JOIN session_keys sk ON sk.id = cr.session_key_id
+        WHERE cr.id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    Ok(addr)
+}
+
+/// Get recent orders for a relationship, enriched with market question + outcome.
+pub async fn get_portfolio_orders(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    limit: i64,
+) -> Result<Vec<crate::types::PortfolioOrder>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            o.id,
+            o.token_id,
+            m.market_question,
+            mt.outcome,
+            o.side::text as side,
+            o.size,
+            o.limit_price,
+            o.status::text as status,
+            o.filled_size,
+            o.avg_fill_price,
+            o.created_at,
+            o.updated_at
+        FROM orders o
+        LEFT JOIN market_tokens mt ON mt.token_id = o.token_id
+        LEFT JOIN markets m ON m.condition_id = mt.condition_id
+        WHERE o.relationship_id = $1
+        ORDER BY o.created_at DESC
+        LIMIT $2
+        "#,
+    )
+    .bind(relationship_id)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+
+    use rust_decimal::prelude::ToPrimitive;
+    let orders = rows
+        .into_iter()
+        .map(|row| {
+            let size: Decimal = row.get("size");
+            let limit_price: Decimal = row.get("limit_price");
+            let filled_size: Decimal = row.get("filled_size");
+            let avg_fill_price: Option<Decimal> = row.get("avg_fill_price");
+            crate::types::PortfolioOrder {
+                id: row.get("id"),
+                token_id: row.get("token_id"),
+                market_question: row.get("market_question"),
+                outcome: row.get("outcome"),
+                side: row.get("side"),
+                size: size.to_f64().unwrap_or(0.0),
+                limit_price: limit_price.to_f64().unwrap_or(0.0),
+                status: row.get("status"),
+                filled_size: filled_size.to_f64().unwrap_or(0.0),
+                avg_fill_price: avg_fill_price.and_then(|d| d.to_f64()),
+                created_at: row.get("created_at"),
+                updated_at: row.get("updated_at"),
+            }
+        })
+        .collect();
+
+    Ok(orders)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
