@@ -4,18 +4,17 @@ import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useWallet } from "@/providers/WalletContext";
-import DepositModal from "@/components/DepositModal";
 import LogoWordmark from "@/components/polyvest/LogoWordmark";
 import Avatar from "@/components/polyvest/Avatar";
 import { cn } from "@/lib/utils";
-import { LogOut, Compass, Settings } from "lucide-react";
-import { useState } from "react";
+import { LogOut, Settings } from "lucide-react";
 
 const tabs = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/dashboard/leaders", label: "Leaders" },
   { href: "/dashboard/trade", label: "Copy Setup" },
   { href: "/dashboard/discover", label: "Discover" },
+  { href: "/dashboard/deposit", label: "Deposit" },
 ];
 
 export default function DashboardLayout({
@@ -26,7 +25,6 @@ export default function DashboardLayout({
   const router = useRouter();
   const pathname = usePathname();
   const { eoaAddress, safeAddress, isRestoring, disconnect } = useWallet();
-  const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
   const hasRedirectedRef = useRef(false);
 
   useEffect(() => {
@@ -70,7 +68,7 @@ export default function DashboardLayout({
       <header className="sticky top-0 z-50 flex items-center justify-between h-16 px-6 border-b border-[var(--line)] bg-[var(--ink)]/95 backdrop-blur shrink-0">
         {/* Left: Logo */}
         <Link href="/dashboard">
-          <LogoWordmark size="md" />
+          <LogoWordmark size={22} />
         </Link>
 
         {/* Center: Pill nav */}
@@ -95,13 +93,6 @@ export default function DashboardLayout({
               </Link>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setIsDepositModalOpen(true)}
-            className="px-4 py-1.5 rounded-full text-sm font-medium text-[var(--mute)] hover:text-[var(--text)] transition-all"
-          >
-            Deposit
-          </button>
         </nav>
 
         {/* Right: Address + Settings + Logout */}
@@ -151,24 +142,12 @@ export default function DashboardLayout({
             </Link>
           );
         })}
-        <button
-          type="button"
-          onClick={() => setIsDepositModalOpen(true)}
-          className="px-3 py-1.5 rounded-full text-xs font-medium whitespace-nowrap text-[var(--lime)] border border-[var(--lime)]/30"
-        >
-          Deposit
-        </button>
       </nav>
 
       {/* Main content */}
       <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 pb-12 flex-1">
         {children}
       </main>
-
-      <DepositModal
-        isOpen={isDepositModalOpen}
-        onClose={() => setIsDepositModalOpen(false)}
-      />
     </div>
   );
 }

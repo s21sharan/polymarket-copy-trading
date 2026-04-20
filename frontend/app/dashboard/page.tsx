@@ -10,7 +10,7 @@ import PositionsList from "@/components/PositionsList";
 import OrderHistory from "@/components/OrderHistory";
 import Avatar from "@/components/polyvest/Avatar";
 import Sparkline from "@/components/polyvest/Sparkline";
-import { getRelationshipStatus, getOrCreateLeaderByAddress } from "@/lib/api";
+import { getRelationshipStatus, getRelationships, getOrCreateLeaderByAddress } from "@/lib/api";
 
 function Section({
   title,
@@ -53,7 +53,8 @@ export default function DashboardOverviewPage() {
   const hasRedirectedRef = useRef(false);
 
   const { portfolio, isLoading: portfolioLoading } = usePortfolio(relationshipId);
-  const { balance: usdcBalance } = useUsdcBalance(safeAddress);
+  const { balance: safeUsdcBalance } = useUsdcBalance(safeAddress);
+  const { balance: sessionKeyUsdcBalance } = useUsdcBalance(portfolio?.session_key_address ?? undefined);
 
   useEffect(() => {
     if (isRestoring) return;
@@ -63,19 +64,38 @@ export default function DashboardOverviewPage() {
 
     const checkRelationship = async () => {
       setIsChecking(true);
+
+      // 1. Try localStorage first
       const storedRelationshipId = localStorage.getItem("relationshipId");
       if (storedRelationshipId) {
         try {
           await getRelationshipStatus(storedRelationshipId);
           setRelationshipId(storedRelationshipId);
           setHasRelationship(true);
+          setIsChecking(false);
+          return;
         } catch {
           localStorage.removeItem("relationshipId");
-          setHasRelationship(false);
         }
-      } else {
-        setHasRelationship(false);
       }
+
+      // 2. Fall back: query API for relationships by wallet
+      try {
+        const relationships = await getRelationships(safeAddress!);
+        if (relationships.length > 0) {
+          // Pick the first active relationship, or just the first one
+          const active = relationships.find((r) => r.status === "ACTIVE") ?? relationships[0];
+          localStorage.setItem("relationshipId", active.id);
+          setRelationshipId(active.id);
+          setHasRelationship(true);
+          setIsChecking(false);
+          return;
+        }
+      } catch {
+        // API not available — fall through to empty state
+      }
+
+      setHasRelationship(false);
       setIsChecking(false);
     };
     checkRelationship();
@@ -153,7 +173,7 @@ export default function DashboardOverviewPage() {
         {/* Left: Portfolio Hero */}
         <PortfolioHero
           summary={summary}
-          usdcBalance={usdcBalance ?? "0"}
+          usdcBalance={(parseFloat(safeUsdcBalance || "0") + parseFloat(sessionKeyUsdcBalance || "0")).toFixed(2)}
           sessionKeyAddress={portfolio?.session_key_address ?? null}
         />
 

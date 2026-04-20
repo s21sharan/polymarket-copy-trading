@@ -1437,19 +1437,26 @@ pub async fn get_portfolio_orders(
         SELECT
             o.id,
             o.token_id,
-            m.market_question,
-            mt.outcome,
+            m.question as market_question,
+            mt.outcome::text as outcome,
             o.side::text as side,
             o.size,
             o.limit_price,
             o.status::text as status,
-            o.filled_size,
-            o.avg_fill_price,
+            COALESCE(f.total_filled, 0) as filled_size,
+            f.avg_price as avg_fill_price,
             o.created_at,
             o.updated_at
         FROM orders o
         LEFT JOIN market_tokens mt ON mt.token_id = o.token_id
-        LEFT JOIN markets m ON m.condition_id = mt.condition_id
+        LEFT JOIN markets m ON m.id = mt.market_id
+        LEFT JOIN LATERAL (
+            SELECT SUM(filled_size) as total_filled,
+                   CASE WHEN SUM(filled_size) > 0
+                        THEN SUM(filled_size * avg_price) / SUM(filled_size)
+                        ELSE NULL END as avg_price
+            FROM fills WHERE client_order_id = o.client_order_id
+        ) f ON true
         WHERE o.relationship_id = $1
         ORDER BY o.created_at DESC
         LIMIT $2
