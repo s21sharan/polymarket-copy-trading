@@ -1,42 +1,42 @@
-import { useState, useEffect } from "react";
-import { getRelationshipStatus } from "../lib/api";
+import { useEffect, useState, useCallback, useRef } from "react";
+import { getPortfolio, type PortfolioResponse } from "@/lib/api";
 
-export interface PortfolioData {
-  totalValue: number;
-  allocation: number;
-  active: boolean;
-}
+const POLL_INTERVAL = 30_000; // 30 seconds
 
-export default function usePortfolio(relationshipId?: string) {
-  const [portfolio, setPortfolio] = useState<PortfolioData | null>(null);
+export default function usePortfolio(relationshipId: string | undefined) {
+  const [portfolio, setPortfolio] = useState<PortfolioResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string>();
+  const intervalRef = useRef<ReturnType<typeof setInterval>>();
 
-  useEffect(() => {
+  const fetchPortfolio = useCallback(async () => {
     if (!relationshipId) {
       setPortfolio(null);
       return;
     }
-
-    const fetchPortfolio = async () => {
-      setIsLoading(true);
+    try {
+      setIsLoading((prev) => !prev && true); // only show loading on first fetch
+      const data = await getPortfolio(relationshipId);
+      setPortfolio(data);
       setError(undefined);
-      try {
-        const status = await getRelationshipStatus(relationshipId);
-        setPortfolio({
-          totalValue: parseFloat(status.relationship.allocation_usdc),
-          allocation: parseFloat(status.relationship.allocation_usdc),
-          active: status.relationship.status === "ACTIVE",
-        });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load portfolio");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchPortfolio();
+    } catch (e: any) {
+      setError(e.message || "Failed to load portfolio");
+    } finally {
+      setIsLoading(false);
+    }
   }, [relationshipId]);
 
-  return { portfolio, isLoading, error };
+  useEffect(() => {
+    fetchPortfolio();
+
+    if (relationshipId) {
+      intervalRef.current = setInterval(fetchPortfolio, POLL_INTERVAL);
+    }
+
+    return () => {
+      if (intervalRef.current) clearInterval(intervalRef.current);
+    };
+  }, [fetchPortfolio, relationshipId]);
+
+  return { portfolio, isLoading, error, refetch: fetchPortfolio };
 }
