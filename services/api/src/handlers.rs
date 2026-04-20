@@ -14,16 +14,19 @@ use crate::db;
 use crate::error::{ApiError, Result};
 use crate::leader_quality::compute_leader_quality;
 use crate::onchain_verification::OnChainVerifier;
+use crate::polymarket_client::PolymarketClient;
 use crate::types::{
     ActivateRelationshipRequest, ApproveSessionKeyRequest, ApproveSessionKeyResponse,
     CheckWalletExistsQuery, CreateMagicSessionRequest, CreateMagicSessionResponse,
     CreateRelationshipRequest, CreateRelationshipResponse, CreateSessionKeyRequest,
     CreateSessionKeyResponse, DeleteRelationshipQuery, GetOrCreateLeaderByAddressRequest,
-    LeaderDeltaResponse, LeaderQualityResponse, LeaderResponse, ListRelationshipsQuery, RelationshipDetail,
+    LeaderDeltaResponse, LeaderQualityResponse, LeaderResponse, ListRelationshipsQuery, PortfolioPosition,
+    PortfolioResponse, PortfolioSummary, RelationshipDetail,
     RelationshipListItem, RelationshipStatusResponse, SessionKeyPolicyResponse, TestOrderRequest,
     TestOrderResponse, UpdateRelationshipRequest, WithdrawSessionKeyRequest,
     WithdrawSessionKeyResponse,
 };
+use rust_decimal::prelude::ToPrimitive;
 use signing::{compute_policy_hash, SessionKeyPolicy};
 
 /// Get all active leaders.
@@ -1003,4 +1006,129 @@ pub async fn withdraw_session_key_funds(
         amount: amount.to_string(),
         message: format!("USDC.e transfer submitted to {}", req.destination),
     }))
+}
+
+/// Get full portfolio data for a copy relationship's dashboard.
+/// Fetches live positions from Polymarket Data API + orders from DB.
+pub async fn get_portfolio(
+    State(pool): State<PgPool>,
+    Path(relationship_id): Path<Uuid>,
+) -> Result<Json<PortfolioResponse>> {
+    // 1. Get relationship to verify it exists and get allocation
+    let relationship = db::get_relationship(&pool, relationship_id).await?;
+    let allocation_f64 = relationship.allocation_usdc.to_f64().unwrap_or(0.0);
+
+    // 2. Get session key address
+    let session_key_address = db::get_session_key_address(&pool, relationship_id).await?;
+
+    // 3. Fetch positions from Polymarket Data API (if we have a session key)
+    let positions = if let Some(ref addr) = session_key_address {
+        let client = PolymarketClient::new();
+        match client.get_positions(addr).await {
+            Ok(records) => records
+                .into_iter()
+                .filter(|r| r.size.unwrap_or(0.0) > 0.001)
+                .map(|r| PortfolioPosition {
+                    asset: r.asset.unwrap_or_default(),
+                    condition_id: r.condition_id.unwrap_or_default(),
+                    title: r.title.unwrap_or_else(|| "Unknown market".to_string()),
+                    outcome: r.outcome.unwrap_or_else(|| "—".to_string()),
+                    outcome_index: r.outcome_index.unwrap_or(0),
+                    size: r.size.unwrap_or(0.0),
+                    avg_price: r.avg_price.unwrap_or(0.0),
+                    cur_price: r.cur_price.unwrap_or(0.0),
+                    current_value: r.current_value.unwrap_or(0.0),
+                    initial_value: r.initial_value.unwrap_or(0.0),
+                    unrealized_pnl: r.current_value.unwrap_or(0.0) - r.initial_value.unwrap_or(0.0),
+                    realized_pnl: r.realized_pnl.unwrap_or(0.0),
+                    total_pnl: r.total_pnl.unwrap_or(0.0),
+                })
+                .collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed to fetch positions from Polymarket");
+                vec![]
+            }
+        }
+    } else {
+        vec![]
+    };
+
+    // 4. Get orders from DB
+    let orders = db::get_portfolio_orders(&pool, relationship_id, 50).await?;
+
+    // 5. Compute summary
+    let total_value: f64 = positions.iter().map(|p| p.current_value).sum();
+    let total_unrealized: f64 = positions.iter().map(|p| p.unrealized_pnl).sum();
+    let total_realized: f64 = positions.iter().map(|p| p.realized_pnl).sum();
+    let total_pnl: f64 = positions.iter().map(|p| p.total_pnl).sum();
+
+    let summary = PortfolioSummary {
+        total_value,
+        total_unrealized_pnl: total_unrealized,
+        total_realized_pnl: total_realized,
+        total_pnl,
+        position_count: positions.len(),
+        allocation_usdc: allocation_f64,
+    };
+
+    Ok(Json(PortfolioResponse {
+        session_key_address,
+        positions,
+        orders,
+        summary,
+    }))
+}
+
+#[cfg(test)]
+mod portfolio_tests {
+    use crate::types::PortfolioPosition;
+
+    fn make_position(size: f64, cur_price: f64, avg_price: f64, realized: f64) -> PortfolioPosition {
+        let current_value = size * cur_price;
+        let initial_value = size * avg_price;
+        PortfolioPosition {
+            asset: "token1".to_string(),
+            condition_id: "0xcond".to_string(),
+            title: "Test market".to_string(),
+            outcome: "Yes".to_string(),
+            outcome_index: 0,
+            size,
+            avg_price,
+            cur_price,
+            current_value,
+            initial_value,
+            unrealized_pnl: current_value - initial_value,
+            realized_pnl: realized,
+            total_pnl: (current_value - initial_value) + realized,
+        }
+    }
+
+    #[test]
+    fn test_summary_aggregation() {
+        let positions = vec![
+            make_position(100.0, 0.80, 0.70, 10.0), // cv=80, iv=70, unreal=10, total=20
+            make_position(200.0, 0.50, 0.60, 5.0),  // cv=100, iv=120, unreal=-20, total=-15
+        ];
+
+        let total_value: f64 = positions.iter().map(|p| p.current_value).sum();
+        let total_unrealized: f64 = positions.iter().map(|p| p.unrealized_pnl).sum();
+        let total_realized: f64 = positions.iter().map(|p| p.realized_pnl).sum();
+        let total_pnl: f64 = positions.iter().map(|p| p.total_pnl).sum();
+
+        assert!((total_value - 180.0).abs() < 0.001);
+        assert!((total_unrealized - (-10.0)).abs() < 0.001);
+        assert!((total_realized - 15.0).abs() < 0.001);
+        assert!((total_pnl - 5.0).abs() < 0.001);
+        assert_eq!(positions.len(), 2);
+    }
+
+    #[test]
+    fn test_empty_positions_summary() {
+        let positions: Vec<PortfolioPosition> = vec![];
+        let total_value: f64 = positions.iter().map(|p| p.current_value).sum();
+        let total_pnl: f64 = positions.iter().map(|p| p.total_pnl).sum();
+        assert_eq!(total_value, 0.0);
+        assert_eq!(total_pnl, 0.0);
+        assert_eq!(positions.len(), 0);
+    }
 }
