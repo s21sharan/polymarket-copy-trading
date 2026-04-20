@@ -62,6 +62,7 @@ services:
       - SMART_WALLET_CONTRACT_ADDRESS=${SMART_WALLET_CONTRACT_ADDRESS}
       - ENCRYPTION_KEY=${ENCRYPTION_KEY}
       - GAS_TANK_PRIVATE_KEY=${GAS_TANK_PRIVATE_KEY}
+      - POLYVISION_API_KEY=${POLYVISION_API_KEY}
       - RUST_LOG=${RUST_LOG:-info}
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:3001/health || exit 1"]

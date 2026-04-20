@@ -288,7 +288,7 @@ export default function RelationshipsList() {
                     type="button"
                     onClick={handleSaveEdit}
                     disabled={actingId === rel.id}
-                    className="h-10 px-4 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] disabled:opacity-50"
+                    className="h-10 px-4 rounded-full bg-[var(--lime)] text-[#0a0a0a] font-semibold text-sm hover:bg-[var(--lime-dim)] disabled:opacity-50"
                   >
                     {actingId === rel.id ? "Saving…" : "Save"}
                   </button>
@@ -316,7 +316,7 @@ export default function RelationshipsList() {
                   <span
                     className={
                       rel.status === "ACTIVE"
-                        ? "text-[#C8956C] text-xs font-semibold"
+                        ? "text-[var(--lime)] text-xs font-semibold"
                         : "text-[#737373] text-xs"
                     }
                   >
@@ -343,7 +343,7 @@ export default function RelationshipsList() {
                       type="button"
                       onClick={() => handleActivate(rel.id)}
                       disabled={actingId !== null}
-                      className="h-9 px-3 rounded-full bg-[#C8956C] text-[#0a0a0a] text-xs font-semibold hover:bg-[#D4A97E] disabled:opacity-50"
+                      className="h-9 px-3 rounded-full bg-[var(--lime)] text-[#0a0a0a] text-xs font-semibold hover:bg-[var(--lime-dim)] disabled:opacity-50"
                     >
                       {actingId === rel.id ? "Activating…" : "Activate"}
                     </button>

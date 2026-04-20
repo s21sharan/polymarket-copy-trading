@@ -83,19 +83,19 @@ export default function DashboardSettingsPage() {
             {safeAddress && (
               <>
                 <li>
-                  <a href={SAFE_APP_HOME(safeAddress)} target="_blank" rel="noopener noreferrer" className="text-[#C8956C] hover:underline">
+                  <a href={SAFE_APP_HOME(safeAddress)} target="_blank" rel="noopener noreferrer" className="text-[var(--lime)] hover:underline">
                     Safe Wallet
                   </a>
                 </li>
                 <li>
-                  <a href={POLYGONSCAN_ADDRESS(safeAddress)} target="_blank" rel="noopener noreferrer" className="text-[#C8956C] hover:underline">
+                  <a href={POLYGONSCAN_ADDRESS(safeAddress)} target="_blank" rel="noopener noreferrer" className="text-[var(--lime)] hover:underline">
                     PolygonScan
                   </a>
                 </li>
               </>
             )}
             <li>
-              <a href={POLYGON_BRIDGE} target="_blank" rel="noopener noreferrer" className="text-[#C8956C] hover:underline">
+              <a href={POLYGON_BRIDGE} target="_blank" rel="noopener noreferrer" className="text-[var(--lime)] hover:underline">
                 Bridge to Polygon
               </a>
             </li>
@@ -157,7 +157,7 @@ export default function DashboardSettingsPage() {
         <button
           type="button"
           onClick={handleSaveDefaults}
-          className="h-11 px-5 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors"
+          className="h-11 px-5 rounded-full bg-[var(--lime)] text-[#0a0a0a] font-semibold text-sm hover:bg-[var(--lime-dim)] transition-colors"
         >
           {saved ? "Saved" : "Save defaults"}
         </button>

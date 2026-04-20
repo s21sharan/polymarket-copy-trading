@@ -1,57 +1,71 @@
 "use client";
 
-import Link from "next/link";
-import { motion } from "framer-motion";
+import { useRouter } from "next/navigation";
+import LogoWordmark from "@/components/polyvest/LogoWordmark";
 
 export default function LandingNav() {
-  return (
-    <div className="fixed top-0 left-0 right-0 z-50 flex justify-center px-4 pt-4">
-      <motion.nav
-        initial={{ opacity: 0, y: -20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
-        className="flex items-center justify-between w-full max-w-[1100px] h-14 px-6 rounded-full bg-[#141414]/70 backdrop-blur-xl border border-[#262626]/60"
-      >
-        {/* Logo */}
-        <Link
-          href="/"
-          style={{ fontFamily: "var(--font-instrument)" }}
-          className="text-[20px] font-normal text-[#fafafa] tracking-tight"
-        >
-          polycopy
-        </Link>
+  const router = useRouter();
 
-        {/* Center anchor links */}
-        <div className="hidden sm:flex items-center gap-7">
+  return (
+    <div
+      style={{
+        position: "sticky",
+        top: 0,
+        zIndex: 20,
+        display: "flex",
+        justifyContent: "center",
+        padding: "16px 20px",
+      }}
+    >
+      <nav
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          width: "100%",
+          maxWidth: 1100,
+          height: 58,
+          padding: "0 22px",
+          borderRadius: 999,
+          background: "rgba(15,15,15,.78)",
+          backdropFilter: "blur(14px)",
+          border: "1px solid #222",
+        }}
+      >
+        <LogoWordmark size={22} />
+        <div style={{ display: "flex", gap: 28, fontSize: 13, color: "#cfd1cb" }}>
           <a
-            href="#how-it-works"
-            className="text-sm text-[#a3a3a3] hover:text-[#fafafa] transition-colors"
+            onClick={() =>
+              document.getElementById("how")?.scrollIntoView({ behavior: "smooth" })
+            }
+            style={{ cursor: "pointer" }}
           >
             How it works
           </a>
           <a
-            href="#features"
-            className="text-sm text-[#a3a3a3] hover:text-[#fafafa] transition-colors"
+            onClick={() =>
+              document.getElementById("leaders")?.scrollIntoView({ behavior: "smooth" })
+            }
+            style={{ cursor: "pointer" }}
           >
-            Features
+            Leaders
           </a>
           <a
-            href="#faq"
-            className="text-sm text-[#a3a3a3] hover:text-[#fafafa] transition-colors"
+            onClick={() =>
+              document.getElementById("why")?.scrollIntoView({ behavior: "smooth" })
+            }
+            style={{ cursor: "pointer" }}
           >
-            FAQ
+            Why
+          </a>
+          <a onClick={() => router.push("/dashboard")} style={{ cursor: "pointer" }}>
+            Product
           </a>
         </div>
-
-        {/* CTA */}
-        <Link
-          href="/start"
-          className="h-9 px-5 rounded-full bg-[#C8956C] text-[#0a0a0a] text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#D4A97E] transition-colors"
-        >
-          Start copying
-          <span className="text-xs">&raquo;</span>
-        </Link>
-      </motion.nav>
+        <button className="btn-lime" onClick={() => router.push("/start")}>
+          Start copying →
+        </button>
+      </nav>
     </div>
   );
 }

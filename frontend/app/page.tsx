@@ -2,562 +2,723 @@
 
 import { useRouter } from "next/navigation";
 import LandingNav from "@/components/LandingNav";
-import {
-  motion,
-  useInView,
-  useScroll,
-  useTransform,
-  useMotionValueEvent,
-} from "framer-motion";
-import { useRef, useState } from "react";
+import LogoWordmark from "@/components/polyvest/LogoWordmark";
+import Sparkline from "@/components/polyvest/Sparkline";
+import BigChart from "@/components/polyvest/BigChart";
+import Avatar from "@/components/polyvest/Avatar";
+import LiveDot from "@/components/polyvest/LiveDot";
 
-/* ─── animation helpers ─── */
-const fadeUp = {
-  hidden: { opacity: 0, y: 30 },
-  visible: { opacity: 1, y: 0 },
-};
-
-const stagger = {
-  visible: { transition: { staggerChildren: 0.15 } },
-};
-
-function Section({
-  children,
-  className = "",
-  id,
+/* ─── Ticker ─── */
+function Ticker({
+  items,
 }: {
-  children: React.ReactNode;
-  className?: string;
-  id?: string;
+  items: { market: string; price: string; chg: string; dir: "up" | "down" }[];
 }) {
-  const ref = useRef<HTMLElement>(null);
-  const inView = useInView(ref, { once: true, margin: "-80px" });
-  return (
-    <motion.section
-      ref={ref}
-      id={id}
-      initial="hidden"
-      animate={inView ? "visible" : "hidden"}
-      variants={fadeUp}
-      transition={{ duration: 0.6, ease: "easeOut" }}
-      className={className}
+  const row = items.map((t, i) => (
+    <span
+      key={i}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 10,
+        fontSize: 13,
+      }}
     >
-      {children}
-    </motion.section>
-  );
-}
-
-/* ─── dub-style squares background (CSS pattern + radial mask) ─── */
-function SquaresBackground() {
+      <span className="mono" style={{ color: "#cfd1cb" }}>
+        {t.market}
+      </span>
+      <span style={{ color: "#777" }}>·</span>
+      <span
+        className="serif"
+        style={{
+          fontSize: 18,
+          color: t.dir === "up" ? "var(--lime)" : "#FF6B5B",
+        }}
+      >
+        {t.price}
+      </span>
+      <span
+        className="mono"
+        style={{
+          color: t.dir === "up" ? "var(--lime-dim)" : "#FF6B5B",
+          fontSize: 11,
+        }}
+      >
+        {t.dir === "up" ? "▲" : "▼"}
+        {t.chg}
+      </span>
+    </span>
+  ));
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-0"
       style={{
-        backgroundImage: `
-          radial-gradient(rgba(200, 149, 108, 0.25) 1px, transparent 1px),
-          radial-gradient(rgba(200, 149, 108, 0.15) 1px, transparent 1px)
-        `,
-        backgroundSize: "16px 16px, 24px 24px",
-        backgroundPosition: "0 0, 8px 8px",
-        maskImage:
-          "radial-gradient(ellipse 70% 50% at 50% 35%, black 10%, transparent 70%)",
-        WebkitMaskImage:
-          "radial-gradient(ellipse 70% 50% at 50% 35%, black 10%, transparent 70%)",
+        overflow: "hidden",
+        borderTop: "1px solid #1f1f1f",
+        borderBottom: "1px solid #1f1f1f",
+        padding: "10px 0",
+        background: "#0b0b0b",
       }}
-    />
-  );
-}
-
-/* ─── scroll-driven chart section ─── */
-function ChartTransition() {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const { scrollYProgress } = useScroll({
-    target: containerRef,
-    offset: ["start end", "end start"],
-  });
-
-  // Phase: 0→0.4 = red chart draws in, 0.4→0.6 = crossfade, 0.6→1.0 = green chart full
-  const redOpacity = useTransform(scrollYProgress, [0.15, 0.35, 0.45, 0.55], [0, 1, 1, 0]);
-  const redPathLength = useTransform(scrollYProgress, [0.1, 0.4], [0, 1]);
-  const greenOpacity = useTransform(scrollYProgress, [0.4, 0.55, 0.8], [0, 1, 1]);
-  const greenPathLength = useTransform(scrollYProgress, [0.4, 0.7], [0, 1]);
-  const labelProgress = useTransform(scrollYProgress, [0.4, 0.55], [0, 1]);
-
-  const [phase, setPhase] = useState<"red" | "green">("red");
-  useMotionValueEvent(labelProgress, "change", (v) => {
-    setPhase(v > 0.5 ? "green" : "red");
-  });
-
-  return (
-    <div ref={containerRef} className="min-h-[90vh] flex items-center justify-center px-6">
-      <div className="sticky top-[20vh] w-full max-w-[800px]">
-        <div className="rounded-2xl border border-[#262626] bg-[#141414]/60 backdrop-blur-sm p-8 sm:p-12">
-          {/* Label that transitions */}
-          <div className="mb-6 min-h-[3.5rem]">
-            <motion.p
-              animate={{ opacity: phase === "red" ? 1 : 0, y: phase === "red" ? 0 : -10 }}
-              transition={{ duration: 0.35 }}
-              className="text-[#a3a3a3] text-xl font-medium absolute"
-            >
-              Stop trading on gut feelings&hellip;
-            </motion.p>
-            <motion.p
-              animate={{ opacity: phase === "green" ? 1 : 0, y: phase === "green" ? 0 : 10 }}
-              transition={{ duration: 0.35 }}
-              className="text-[#fafafa] text-xl font-medium"
-            >
-              Start copying proven traders instead.
-            </motion.p>
-          </div>
-
-          {/* Chart area */}
-          <div className="relative h-[200px] sm:h-[240px]">
-            {/* Red declining chart */}
-            <motion.svg
-              viewBox="0 0 500 160"
-              className="absolute inset-0 w-full h-full"
-              fill="none"
-              style={{ opacity: redOpacity }}
-            >
-              {/* Grid lines */}
-              {[40, 80, 120].map((y) => (
-                <line
-                  key={y}
-                  x1="0"
-                  y1={y}
-                  x2="500"
-                  y2={y}
-                  stroke="rgba(255,255,255,0.04)"
-                  strokeWidth="1"
-                />
-              ))}
-              {/* Area fill */}
-              <motion.path
-                d="M0 30 Q40 25 80 50 T180 65 Q230 80 280 95 T380 110 Q430 125 500 140 V160 H0 Z"
-                fill="rgba(239, 68, 68, 0.08)"
-                style={{ pathLength: redPathLength }}
-              />
-              {/* Main line */}
-              <motion.path
-                d="M0 30 Q40 25 80 50 T180 65 Q230 80 280 95 T380 110 Q430 125 500 140"
-                stroke="#ef4444"
-                strokeWidth={2.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ pathLength: redPathLength }}
-              />
-            </motion.svg>
-
-            {/* Green ascending chart */}
-            <motion.svg
-              viewBox="0 0 500 160"
-              className="absolute inset-0 w-full h-full"
-              fill="none"
-              style={{ opacity: greenOpacity }}
-            >
-              {/* Grid lines */}
-              {[40, 80, 120].map((y) => (
-                <line
-                  key={y}
-                  x1="0"
-                  y1={y}
-                  x2="500"
-                  y2={y}
-                  stroke="rgba(255,255,255,0.04)"
-                  strokeWidth="1"
-                />
-              ))}
-              {/* Area fill */}
-              <motion.path
-                d="M0 140 Q40 130 80 115 T180 90 Q230 70 280 55 T380 35 Q430 22 500 15 V160 H0 Z"
-                fill="rgba(34, 211, 238, 0.08)"
-                style={{ pathLength: greenPathLength }}
-              />
-              {/* Main line */}
-              <motion.path
-                d="M0 140 Q40 130 80 115 T180 90 Q230 70 280 55 T380 35 Q430 22 500 15"
-                stroke="#22d3ee"
-                strokeWidth={2.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ pathLength: greenPathLength }}
-              />
-            </motion.svg>
-          </div>
-
-          <p className="mt-5 text-center text-[#525252] text-xs">
-            For illustrative purposes only
-          </p>
-        </div>
+    >
+      <div className="ticker">
+        {row}
+        {row}
       </div>
     </div>
   );
 }
 
-/* ─── icons for features ─── */
-function LockIcon() {
+/* ─── Stat ─── */
+function Stat({ n, l }: { n: string; l: string }) {
   return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="#C8956C"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-      <path d="M7 11V7a5 5 0 0110 0v4" />
+    <div>
+      <div
+        className="serif tabular"
+        style={{ fontSize: 40, color: "var(--lime)", lineHeight: 1 }}
+      >
+        {n}
+      </div>
+      <div
+        className="mono"
+        style={{
+          fontSize: 10,
+          color: "#9AA09A",
+          marginTop: 6,
+          letterSpacing: ".1em",
+          textTransform: "uppercase",
+        }}
+      >
+        {l}
+      </div>
+    </div>
+  );
+}
+
+/* ─── Hero Preview (product preview inside hero) ─── */
+function HeroPreview() {
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "1.6fr 1fr", gap: 14 }}>
+      {/* left chart */}
+      <div style={{ background: "#0a0a0a", borderRadius: 16, padding: 20 }}>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+          }}
+        >
+          <div>
+            <div
+              className="mono"
+              style={{
+                fontSize: 10,
+                color: "#9AA09A",
+                letterSpacing: ".1em",
+                textTransform: "uppercase",
+              }}
+            >
+              Your portfolio · copying @whale.eth
+            </div>
+            <div
+              className="serif tabular"
+              style={{ fontSize: 60, lineHeight: 1, marginTop: 8 }}
+            >
+              $<span className="hl-ink" style={{ color: "#F4F4EF" }}>41,812.14</span>
+            </div>
+            <div
+              className="mono"
+              style={{ color: "var(--lime)", fontSize: 13, marginTop: 8 }}
+            >
+              ▲ +$1,859.48 · +4.6% today
+            </div>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              gap: 6,
+              flexWrap: "wrap",
+              justifyContent: "flex-end",
+            }}
+          >
+            {["1H", "1D", "1W", "1M", "6M", "1Y"].map((p, i) => (
+              <span key={i} className={"pill" + (p === "6M" ? " active" : "")}>
+                {p}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div style={{ marginTop: 18 }}>
+          <BigChart seed="hero" h={180} />
+        </div>
+      </div>
+      {/* right: positions */}
+      <div
+        style={{
+          background: "#0a0a0a",
+          borderRadius: 16,
+          padding: 20,
+          display: "flex",
+          flexDirection: "column",
+          gap: 10,
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <div className="serif" style={{ fontSize: 22 }}>
+            Live mirrors
+          </div>
+          <LiveDot />
+        </div>
+        {[
+          { m: "FED rate cut June", p: "YES @ $0.71", v: "+$1,240", d: "up" },
+          { m: "Trump 2028 nom", p: "NO @ $0.66", v: "+$380", d: "up" },
+          { m: "OpenAI IPO 2026", p: "YES @ $0.42", v: "-$112", d: "down" },
+          { m: "BTC > 200k 2027", p: "NO @ $0.82", v: "+$904", d: "up" },
+        ].map((r, i) => (
+          <div
+            key={i}
+            style={{
+              padding: "10px 12px",
+              background: "#141412",
+              borderRadius: 10,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 13, fontWeight: 500 }} className="trunc">
+                {r.m}
+              </div>
+              <div
+                className="mono"
+                style={{ fontSize: 11, color: "#9AA09A", marginTop: 2 }}
+              >
+                {r.p}
+              </div>
+            </div>
+            <div
+              className="serif tabular"
+              style={{
+                fontSize: 17,
+                color: r.d === "up" ? "var(--lime)" : "#FF6B5B",
+              }}
+            >
+              {r.v}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/* ─── Vault SVG ─── */
+function VaultSVG() {
+  return (
+    <svg viewBox="0 0 480 420" style={{ width: "100%", maxWidth: 480 }}>
+      <defs>
+        <linearGradient id="g1" x1="0" x2="1" y1="0" y2="1">
+          <stop offset="0" stopColor="#D4F85C" />
+          <stop offset="1" stopColor="#7E9E18" />
+        </linearGradient>
+      </defs>
+      {[60, 110, 160, 210].map((r, i) => (
+        <circle
+          key={i}
+          cx="240"
+          cy="210"
+          r={r}
+          fill="none"
+          stroke="#2a2a27"
+          strokeDasharray={i % 2 ? "2 6" : "0"}
+        />
+      ))}
+      <circle cx="240" cy="210" r="78" fill="url(#g1)" />
+      <rect x="214" y="184" width="52" height="52" rx="4" fill="#0a0a0a" />
+      <circle cx="240" cy="210" r="10" fill="url(#g1)" />
+      <rect x="232" y="212" width="16" height="20" fill="url(#g1)" />
+      <g>
+        <circle cx="340" cy="120" r="18" fill="#141412" stroke="#333" />
+        <text
+          x="340"
+          y="125"
+          textAnchor="middle"
+          fill="#D4F85C"
+          fontSize="14"
+          fontFamily="'JetBrains Mono'"
+        >
+          ⟲
+        </text>
+      </g>
+      <g>
+        <circle cx="108" cy="298" r="18" fill="#141412" stroke="#333" />
+        <text
+          x="108"
+          y="303"
+          textAnchor="middle"
+          fill="#D4F85C"
+          fontSize="14"
+          fontFamily="'JetBrains Mono'"
+        >
+          $
+        </text>
+      </g>
+      <g>
+        <circle cx="380" cy="310" r="18" fill="#141412" stroke="#333" />
+        <text
+          x="380"
+          y="315"
+          textAnchor="middle"
+          fill="#D4F85C"
+          fontSize="14"
+          fontFamily="'JetBrains Mono'"
+        >
+          ⚡
+        </text>
+      </g>
+      <g>
+        <circle cx="90" cy="110" r="18" fill="#141412" stroke="#333" />
+        <text
+          x="90"
+          y="115"
+          textAnchor="middle"
+          fill="#D4F85C"
+          fontSize="14"
+          fontFamily="'JetBrains Mono'"
+        >
+          ⬡
+        </text>
+      </g>
+      <text
+        x="240"
+        y="380"
+        textAnchor="middle"
+        fill="#666"
+        fontSize="11"
+        fontFamily="'JetBrains Mono'"
+        letterSpacing="3"
+      >
+        SAFE · SESSION KEY · POLYGON
+      </text>
     </svg>
   );
 }
 
-function ZapIcon() {
-  return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="#C8956C"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-    </svg>
-  );
-}
-
-function PolygonIcon({ size = 28 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="#C8956C"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M16.5 5.5L20 8v8l-3.5 2.5L10 15V9l6.5-3.5z" />
-      <path d="M10 9L4 12.5V17l6 3.5" />
-    </svg>
-  );
-}
-
-/* ─── step icons for How It Works ─── */
-function EmailIcon() {
-  return (
-    <svg
-      width="48"
-      height="48"
-      viewBox="0 0 48 48"
-      fill="none"
-      stroke="#C8956C"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="6" y="12" width="36" height="24" rx="4" />
-      <path d="M6 16l18 12 18-12" />
-    </svg>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg
-      width="48"
-      height="48"
-      viewBox="0 0 48 48"
-      fill="none"
-      stroke="#C8956C"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="22" cy="22" r="10" />
-      <path d="M30 30l8 8" />
-      <path d="M18 20h8M18 24h5" />
-    </svg>
-  );
-}
-
-function SyncIcon() {
-  return (
-    <svg
-      width="48"
-      height="48"
-      viewBox="0 0 48 48"
-      fill="none"
-      stroke="#C8956C"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M34 14H14v8" />
-      <path d="M14 34h20v-8" />
-      <path d="M14 14l20 20" />
-    </svg>
-  );
-}
-
-/* ─── page ─── */
+/* ─── Page ─── */
 export default function LandingPage() {
   const router = useRouter();
 
   return (
-    <main className="min-h-screen bg-[#0a0a0a] flex flex-col relative">
-      {/* Dub-style scattered squares background */}
-      <SquaresBackground />
-
+    <div style={{ background: "#0A0A0A", color: "var(--text)", minHeight: "100vh" }}>
+      {/* sticky pill nav */}
       <LandingNav />
 
-      {/* ========== 1. HERO ========== */}
-      <Section className="relative flex flex-col items-center justify-center px-6 pt-36 pb-24 sm:pt-44 sm:pb-32 text-center">
-        {/* Badge */}
-        <motion.div
-          variants={fadeUp}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[#262626] bg-[#141414]/80 text-sm text-[#a3a3a3] mb-8"
-        >
-          <PolygonIcon size={16} />
-          <span>Built on Polygon</span>
-        </motion.div>
+      {/* HERO */}
+      <section className="dotbg" style={{ padding: "80px 24px 40px", position: "relative" }}>
+        <div style={{ maxWidth: 1180, margin: "0 auto" }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              marginBottom: 28,
+            }}
+          >
+            <LiveDot label="LIVE · 1,284 COPIERS ONLINE" />
+          </div>
 
-        {/* Heading */}
-        <motion.h1
-          variants={stagger}
-          initial="hidden"
-          animate="visible"
-          style={{ fontFamily: "var(--font-instrument)" }}
-          className="text-[#fafafa] text-5xl sm:text-6xl md:text-[80px] font-normal tracking-tight leading-[1.08] max-w-4xl"
-        >
-          {"Copy-trade any trader on Polymarket".split(" ").map((word, i) => (
-            <motion.span
-              key={i}
-              variants={fadeUp}
-              transition={{ duration: 0.5, delay: i * 0.08 }}
-              className="inline-block mr-[0.3em]"
-            >
-              {word}
-            </motion.span>
-          ))}
-        </motion.h1>
+          <h1
+            className="serif"
+            style={{
+              fontSize: "clamp(56px, 9vw, 132px)",
+              lineHeight: 0.96,
+              margin: 0,
+              letterSpacing: "-0.03em",
+              maxWidth: 1100,
+            }}
+          >
+            Skip the <span className="hl">guesswork</span>.
+            <br />
+            Copy the <i>whales</i> on Polymarket.
+          </h1>
 
-        {/* Subtitle */}
-        <motion.p
-          variants={fadeUp}
-          transition={{ delay: 0.5 }}
-          initial="hidden"
-          animate="visible"
-          className="mt-6 text-[#a3a3a3] text-lg sm:text-xl max-w-xl leading-relaxed"
-        >
-          PolyCopy mirrors the moves of any Polymarket trader automatically.
-          Pick a wallet, set your allocation, and your portfolio follows their
-          trades in real-time.
-        </motion.p>
-
-        {/* CTA */}
-        <motion.button
-          variants={fadeUp}
-          transition={{ delay: 0.7 }}
-          initial="hidden"
-          animate="visible"
-          type="button"
-          onClick={() => router.push("/start")}
-          className="mt-10 inline-flex items-center gap-2 h-14 px-8 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-base hover:bg-[#D4A97E] transition-colors cursor-pointer"
-        >
-          Start copying now
-          <span className="text-sm">&raquo;</span>
-        </motion.button>
-      </Section>
-
-      {/* ========== 2. CHART COMPARISON (scroll-driven) ========== */}
-      <ChartTransition />
-
-      {/* ========== 3. HOW IT WORKS ========== */}
-      <section
-        id="how-it-works"
-        className="grid-pattern relative px-6 py-24 sm:py-32 flex flex-col items-center"
-      >
-        <Section className="text-center mb-16">
-          <p className="text-[#C8956C] text-xs font-semibold uppercase tracking-widest mb-3">
-            How it works
+          <p
+            style={{
+              marginTop: 28,
+              fontSize: 20,
+              color: "#cfd1cb",
+              maxWidth: 620,
+              lineHeight: 1.5,
+            }}
+          >
+            Polyvest mirrors the moves of profitable Polymarket traders in real time.
+            Pick a leader, set your size, and let your portfolio follow their edge —
+            24/7.
           </p>
-          <h2 style={{ fontFamily: "var(--font-instrument)" }} className="text-[#fafafa] text-3xl sm:text-4xl md:text-5xl font-normal tracking-tight">
-            Your edge, automated
-          </h2>
-        </Section>
 
-        <div className="w-full max-w-[1000px] flex flex-col gap-20">
-          {/* Step 1 */}
-          <Section className="flex flex-col md:flex-row items-center gap-10 md:gap-16">
-            <div className="flex-shrink-0 w-24 h-24 rounded-2xl border border-[#262626] bg-[#141414] flex items-center justify-center">
-              <EmailIcon />
-            </div>
-            <div>
-              <p className="text-[#C8956C] text-xs font-semibold uppercase tracking-widest mb-2">
-                Step 1
-              </p>
-              <h3 style={{ fontFamily: "var(--font-instrument)" }} className="text-[#fafafa] text-2xl font-normal mb-3">
-                Sign up in seconds
-              </h3>
-              <p className="text-[#a3a3a3] text-base leading-relaxed max-w-lg">
-                Create an account with just your email. We deploy a smart
-                contract wallet &mdash; no seed phrases, no extensions.
-              </p>
-            </div>
-          </Section>
+          <div
+            style={{
+              display: "flex",
+              gap: 12,
+              marginTop: 36,
+              flexWrap: "wrap",
+            }}
+          >
+            <button
+              className="btn-lime"
+              style={{ height: 54, padding: "0 26px", fontSize: 15 }}
+              onClick={() => router.push("/start")}
+            >
+              Start copying — free
+              <span>→</span>
+            </button>
+            <button
+              className="btn-ghost"
+              style={{ height: 54, padding: "0 26px", fontSize: 14 }}
+              onClick={() => router.push("/dashboard/leaders")}
+            >
+              Browse the leaderboard
+            </button>
+          </div>
 
-          {/* Step 2 */}
-          <Section className="flex flex-col md:flex-row-reverse items-center gap-10 md:gap-16">
-            <div className="flex-shrink-0 w-24 h-24 rounded-2xl border border-[#262626] bg-[#141414] flex items-center justify-center">
-              <SearchIcon />
+          {/* FLOATING PRODUCT PREVIEW */}
+          <div style={{ marginTop: 80, position: "relative" }}>
+            <div
+              style={{
+                borderRadius: 24,
+                padding: 18,
+                background: "linear-gradient(180deg, #1b1b1a 0%, #0f0f0e 100%)",
+                border: "1px solid #262626",
+                boxShadow: "0 40px 80px -30px rgba(0,0,0,.6)",
+              }}
+            >
+              <HeroPreview />
             </div>
-            <div className="md:text-right">
-              <p className="text-[#C8956C] text-xs font-semibold uppercase tracking-widest mb-2">
-                Step 2
-              </p>
-              <h3 style={{ fontFamily: "var(--font-instrument)" }} className="text-[#fafafa] text-2xl font-normal mb-3">
-                Pick any trader to copy
-              </h3>
-              <p className="text-[#a3a3a3] text-base leading-relaxed max-w-lg md:ml-auto">
-                Enter any Polymarket wallet address. Browse their positions,
-                review their track record, then hit copy.
-              </p>
+            {/* floating annotation */}
+            <div
+              className="serif"
+              style={{
+                position: "absolute",
+                right: -10,
+                top: -30,
+                fontSize: 18,
+                color: "#D4F85C",
+                background: "#0A0A0A",
+                border: "1px solid #333",
+                padding: "8px 14px",
+                borderRadius: 999,
+                transform: "rotate(4deg)",
+              }}
+            >
+              +47.2% YTD following @whale.eth
             </div>
-          </Section>
-
-          {/* Step 3 */}
-          <Section className="flex flex-col md:flex-row items-center gap-10 md:gap-16">
-            <div className="flex-shrink-0 w-24 h-24 rounded-2xl border border-[#262626] bg-[#141414] flex items-center justify-center">
-              <SyncIcon />
-            </div>
-            <div>
-              <p className="text-[#C8956C] text-xs font-semibold uppercase tracking-widest mb-2">
-                Step 3
-              </p>
-              <h3 style={{ fontFamily: "var(--font-instrument)" }} className="text-[#fafafa] text-2xl font-normal mb-3">
-                Sit back, trades mirror automatically
-              </h3>
-              <p className="text-[#a3a3a3] text-base leading-relaxed max-w-lg">
-                When your leader trades, your portfolio rebalances
-                proportionally within seconds. Always on, even while you sleep.
-              </p>
-            </div>
-          </Section>
+          </div>
         </div>
       </section>
 
-      {/* ========== 4. FEATURES / TRUST ========== */}
-      <Section
-        id="features"
-        className="relative px-6 py-24 sm:py-32 flex flex-col items-center"
-      >
-        <div className="text-center mb-14">
-          <p className="text-[#C8956C] text-xs font-semibold uppercase tracking-widest mb-3">
-            Why PolyCopy
-          </p>
-          <h2 style={{ fontFamily: "var(--font-instrument)" }} className="text-[#fafafa] text-3xl sm:text-4xl md:text-5xl font-normal tracking-tight mb-4">
-            Built for speed. Designed for trust.
-          </h2>
-          <p className="text-[#a3a3a3] text-lg max-w-xl mx-auto leading-relaxed">
-            Your funds stay in your wallet. Session keys let us trade on your
-            behalf without ever taking custody.
-          </p>
-        </div>
+      {/* TICKER */}
+      <div style={{ marginTop: 40 }}>
+        <Ticker
+          items={[
+            { market: "TRUMP 2028 NOMINATION", price: "$0.34", chg: "3.2%", dir: "up" },
+            { market: "FED RATE CUT JUNE", price: "$0.71", chg: "1.8%", dir: "up" },
+            { market: "BTC > 200K BY 2027", price: "$0.18", chg: "0.6%", dir: "down" },
+            { market: "OPENAI IPO IN 2026", price: "$0.42", chg: "4.1%", dir: "up" },
+            { market: "SUPER BOWL WINNER", price: "$0.09", chg: "2.2%", dir: "down" },
+            { market: "TSLA > $500 EOY", price: "$0.55", chg: "5.7%", dir: "up" },
+            { market: "UK ELECTION DATE", price: "$0.62", chg: "1.1%", dir: "down" },
+          ]}
+        />
+      </div>
 
-        <motion.div
-          variants={stagger}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true, margin: "-60px" }}
-          className="grid grid-cols-1 sm:grid-cols-3 gap-6 w-full max-w-[1000px]"
+      {/* HOW IT WORKS */}
+      <section
+        id="how"
+        style={{ padding: "120px 24px 40px", maxWidth: 1180, margin: "0 auto" }}
+      >
+        <div
+          className="mono"
+          style={{
+            fontSize: 11,
+            color: "var(--lime-dim)",
+            letterSpacing: ".22em",
+            marginBottom: 14,
+          }}
+        >
+          [ 01 — HOW IT WORKS ]
+        </div>
+        <h2
+          className="serif"
+          style={{
+            fontSize: "clamp(40px, 6vw, 72px)",
+            lineHeight: 1,
+            margin: 0,
+            maxWidth: 800,
+            letterSpacing: "-0.02em",
+          }}
+        >
+          Three steps. <span className="hl">Zero</span> spreadsheets.
+        </h2>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(3, 1fr)",
+            gap: 18,
+            marginTop: 56,
+          }}
         >
           {[
             {
-              icon: <LockIcon />,
-              title: "Non-Custodial",
-              desc: "Your USDC stays in your Safe wallet. Session key delegation means you\u2019re always in control.",
+              n: "01",
+              t: "Find your leader",
+              d: "Browse 400+ verified whales ranked by ROI, Sharpe, and win rate. Their entire trade history is on-chain and public.",
             },
             {
-              icon: <ZapIcon />,
-              title: "Sub-Second Latency",
-              desc: "Leader trade detected to order submitted in under 1.5 seconds. Minimal slippage on every fill.",
+              n: "02",
+              t: "Lock your limits",
+              d: "Allocate a budget, set max position size, and pick which markets to copy. You keep custody — we just watch the chain.",
             },
             {
-              icon: <PolygonIcon />,
-              title: "Built on Polygon",
-              desc: "Low gas fees, fast confirmations. The same chain Polymarket runs on \u2014 no bridging required.",
+              n: "03",
+              t: "Auto-mirror trades",
+              d: "When your leader trades, we match it within ~800ms using delegated session keys. Works while you sleep.",
             },
-          ].map((f) => (
-            <motion.div
-              key={f.title}
-              variants={fadeUp}
-              transition={{ duration: 0.5 }}
-              className="rounded-2xl border border-[#262626] bg-[#141414]/60 p-7 flex flex-col gap-4"
+          ].map((s, i) => (
+            <div
+              key={i}
+              className="tc"
+              style={{ padding: "32px 26px", minHeight: 260 }}
             >
-              <div className="w-12 h-12 rounded-xl border border-[#262626] bg-[#0a0a0a] flex items-center justify-center">
-                {f.icon}
+              <div
+                className="serif"
+                style={{
+                  fontSize: 72,
+                  lineHeight: 1,
+                  color: "var(--lime)",
+                  marginBottom: 18,
+                }}
+              >
+                {s.n}
               </div>
-              <h3 className="text-[#fafafa] text-lg font-semibold">
-                {f.title}
+              <h3
+                className="serif"
+                style={{
+                  fontSize: 28,
+                  margin: "0 0 12px",
+                  letterSpacing: "-0.015em",
+                }}
+              >
+                {s.t}
               </h3>
-              <p className="text-[#a3a3a3] text-sm leading-relaxed">
-                {f.desc}
-              </p>
-            </motion.div>
+              <p style={{ color: "#9AA09A", fontSize: 14, lineHeight: 1.5 }}>{s.d}</p>
+            </div>
           ))}
-        </motion.div>
-      </Section>
+        </div>
+      </section>
 
-      {/* ========== 5. BOTTOM CTA ========== */}
-      <Section className="relative px-6 py-24 sm:py-32 flex flex-col items-center text-center">
-        <h2 style={{ fontFamily: "var(--font-instrument)" }} className="text-[#fafafa] text-3xl sm:text-4xl md:text-5xl font-normal tracking-tight mb-8">
-          Ready to copy smarter traders?
+      {/* LEADERS strip */}
+      <section
+        id="leaders"
+        style={{ padding: "80px 24px", maxWidth: 1180, margin: "0 auto" }}
+      >
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-end",
+            marginBottom: 28,
+          }}
+        >
+          <div>
+            <div
+              className="mono"
+              style={{
+                fontSize: 11,
+                color: "var(--lime-dim)",
+                letterSpacing: ".22em",
+                marginBottom: 14,
+              }}
+            >
+              [ 02 — THIS WEEK&apos;S TOP TRADERS ]
+            </div>
+            <h2
+              className="serif"
+              style={{
+                fontSize: "clamp(40px, 5vw, 64px)",
+                lineHeight: 1,
+                margin: 0,
+                letterSpacing: "-0.02em",
+              }}
+            >
+              Leaders you can <i>actually</i> follow
+            </h2>
+          </div>
+          <button
+            className="btn-ghost"
+            onClick={() => router.push("/dashboard/leaders")}
+          >
+            See all 428 →
+          </button>
+        </div>
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(4,1fr)",
+            gap: 14,
+          }}
+        >
+          {[
+            { n: "whale.eth", pnl: "+$284,912", roi: "+142%", w: "78%" },
+            { n: "polymarket-sage", pnl: "+$128,430", roi: "+89%", w: "71%" },
+            { n: "0xDeep", pnl: "+$94,103", roi: "+64%", w: "66%" },
+            { n: "oracle-ape", pnl: "+$61,778", roi: "+47%", w: "69%" },
+          ].map((l, i) => (
+            <div key={i} className="tc lift" style={{ padding: 20 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 10,
+                  marginBottom: 12,
+                }}
+              >
+                <Avatar seed={l.n} size={32} />
+                <div style={{ fontWeight: 600, fontSize: 14 }}>@{l.n}</div>
+              </div>
+              <div
+                className="serif tabular"
+                style={{ fontSize: 28, color: "var(--lime)" }}
+              >
+                {l.pnl}
+              </div>
+              <div
+                className="mono"
+                style={{ fontSize: 11, color: "#9AA09A", marginTop: 4 }}
+              >
+                ROI {l.roi} · WIN {l.w}
+              </div>
+              <div style={{ marginTop: 14 }}>
+                <Sparkline seed={l.n} w={220} h={40} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* WHY */}
+      <section
+        id="why"
+        style={{ padding: "120px 24px", maxWidth: 1180, margin: "0 auto" }}
+      >
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1.1fr 1fr",
+            gap: 60,
+            alignItems: "center",
+          }}
+        >
+          <div>
+            <div
+              className="mono"
+              style={{
+                fontSize: 11,
+                color: "var(--lime-dim)",
+                letterSpacing: ".22em",
+                marginBottom: 14,
+              }}
+            >
+              [ 03 — NON-CUSTODIAL BY DESIGN ]
+            </div>
+            <h2
+              className="serif"
+              style={{
+                fontSize: "clamp(40px, 5vw, 72px)",
+                lineHeight: 1,
+                margin: 0,
+                letterSpacing: "-0.02em",
+              }}
+            >
+              Your USDC. Your wallet. <span className="hl">Our infra.</span>
+            </h2>
+            <p
+              style={{
+                color: "#9AA09A",
+                fontSize: 17,
+                lineHeight: 1.55,
+                marginTop: 24,
+                maxWidth: 520,
+              }}
+            >
+              Funds live in a Safe wallet you own. A session key lets us match trades
+              — nothing more. Revoke in one click. No seed phrases, no bridges, no
+              surprises.
+            </p>
+            <div
+              style={{
+                marginTop: 28,
+                display: "flex",
+                gap: 24,
+                flexWrap: "wrap",
+              }}
+            >
+              <Stat n="~800ms" l="Trade-match latency" />
+              <Stat n="$0.02" l="Median gas / trade" />
+              <Stat n="100%" l="On-chain verifiable" />
+            </div>
+          </div>
+          <VaultSVG />
+        </div>
+      </section>
+
+      {/* FOOTER CTA */}
+      <section style={{ padding: "120px 24px", textAlign: "center" }}>
+        <h2
+          className="serif"
+          style={{
+            fontSize: "clamp(48px, 8vw, 96px)",
+            lineHeight: 1,
+            margin: 0,
+            letterSpacing: "-0.02em",
+          }}
+        >
+          Trade like a <span className="hl">whale</span>,
+          <br />
+          <i>without being one.</i>
         </h2>
         <button
-          type="button"
+          className="btn-lime"
+          style={{ height: 58, padding: "0 30px", fontSize: 15, marginTop: 36 }}
           onClick={() => router.push("/start")}
-          className="inline-flex items-center gap-2 h-14 px-8 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-base hover:bg-[#D4A97E] transition-colors cursor-pointer"
         >
-          Start copying now
-          <span className="text-sm">&raquo;</span>
+          Start copying now →
         </button>
-      </Section>
+      </section>
 
-      {/* ========== 6. FOOTER ========== */}
-      <footer className="relative border-t border-[#262626]/60 px-6 py-12 flex flex-col items-center gap-6 text-center">
-        <span style={{ fontFamily: "var(--font-instrument)" }} className="text-xl font-normal text-[#fafafa]">
-          polycopy
-        </span>
-        <p className="text-[#737373] text-sm max-w-md">
-          Non-custodial copy-trading for Polymarket.
-        </p>
-        <div className="flex items-center gap-6 text-sm text-[#737373]">
-          <a
-            href="#how-it-works"
-            className="hover:text-[#fafafa] transition-colors"
-          >
-            How it works
-          </a>
-          <a
-            href="#features"
-            className="hover:text-[#fafafa] transition-colors"
-          >
-            Features
-          </a>
-          <a href="#faq" className="hover:text-[#fafafa] transition-colors">
-            FAQ
-          </a>
+      <footer
+        style={{
+          borderTop: "1px solid #1f1f1f",
+          padding: "40px 24px",
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+          maxWidth: 1180,
+          margin: "0 auto",
+          flexWrap: "wrap",
+          gap: 20,
+        }}
+      >
+        <LogoWordmark size={18} />
+        <div className="mono" style={{ fontSize: 11, color: "#666" }}>
+          © 2026 POLYVEST · NON-CUSTODIAL COPY TRADING · BUILT ON POLYGON
         </div>
-        <p className="text-[#525252] text-xs">
-          &copy; {new Date().getFullYear()} PolyCopy. All rights reserved.
-        </p>
       </footer>
-    </main>
+    </div>
   );
 }

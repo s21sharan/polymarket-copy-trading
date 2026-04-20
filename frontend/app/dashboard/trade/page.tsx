@@ -129,7 +129,7 @@ export default function TradePage() {
               Create a session key with risk limits. You will authorize it on-chain in the next step before creating a relationship.
             </p>
             {sessionKey ? (
-              <p className="text-[#C8956C] text-sm">Session key created. Authorize it below (and fund it); then create the relationship.</p>
+              <p className="text-[var(--lime)] text-sm">Session key created. Authorize it below (and fund it); then create the relationship.</p>
             ) : (
               <>
                 {createKeyError && <p className="text-[#ef4444] text-sm">{createKeyError}</p>}
@@ -192,7 +192,7 @@ export default function TradePage() {
                   type="button"
                   onClick={handleCreateSessionKey}
                   disabled={isCreatingKey || !safeAddress}
-                  className="h-11 px-5 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors disabled:opacity-50 disabled:pointer-events-none"
+                  className="h-11 px-5 rounded-full bg-[var(--lime)] text-[#0a0a0a] font-semibold text-sm hover:bg-[var(--lime-dim)] transition-colors disabled:opacity-50 disabled:pointer-events-none"
                 >
                   {isCreatingKey ? "Creating…" : "Create session key"}
                 </button>

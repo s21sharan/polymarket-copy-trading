@@ -132,7 +132,7 @@ export default function SessionKeyManager({
   };
 
   const btnPrimary =
-    "h-11 px-5 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#D4A97E] transition-colors disabled:opacity-50 disabled:pointer-events-none";
+    "h-11 px-5 rounded-full bg-[var(--lime)] text-[#0a0a0a] font-semibold text-sm hover:bg-[var(--lime-dim)] transition-colors disabled:opacity-50 disabled:pointer-events-none";
   const btnSecondary =
     "h-11 px-5 rounded-full border border-[#404040] text-[#fafafa] font-medium text-sm hover:bg-[#262626] transition-colors disabled:opacity-50 disabled:pointer-events-none";
 
@@ -155,7 +155,7 @@ export default function SessionKeyManager({
           </div>
           <div className="flex justify-between items-center text-sm border-b border-[#262626] pb-3">
             <span className="text-[#737373]">Status</span>
-            <span className={isAuthorized ? "text-[#C8956C] font-medium" : "text-[#a3a3a3]"}>
+            <span className={isAuthorized ? "text-[var(--lime)] font-medium" : "text-[#a3a3a3]"}>
               {isChecking ? "Checking…" : isAuthorized ? "Authorized" : "Not authorized"}
             </span>
           </div>

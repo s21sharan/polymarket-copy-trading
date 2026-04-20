@@ -163,7 +163,7 @@ export default function DiscoverPage() {
           <select
             value={minUsdc}
             onChange={(e) => setMinUsdc(Number(e.target.value))}
-            className="bg-[#141414] border border-[#262626] rounded-lg px-3 py-1.5 text-[#fafafa] text-sm focus:outline-none focus:border-[#C8956C]"
+            className="bg-[#141414] border border-[#262626] rounded-lg px-3 py-1.5 text-[#fafafa] text-sm focus:outline-none focus:border-[var(--lime)]"
           >
             {MIN_USDC_OPTIONS.map((val) => (
               <option key={val} value={val}>
@@ -181,7 +181,7 @@ export default function DiscoverPage() {
             onChange={(e) =>
               setSideFilter(e.target.value as "ALL" | "BUY" | "SELL")
             }
-            className="bg-[#141414] border border-[#262626] rounded-lg px-3 py-1.5 text-[#fafafa] text-sm focus:outline-none focus:border-[#C8956C]"
+            className="bg-[#141414] border border-[#262626] rounded-lg px-3 py-1.5 text-[#fafafa] text-sm focus:outline-none focus:border-[var(--lime)]"
           >
             <option value="ALL">All</option>
             <option value="BUY">Buy</option>
@@ -194,7 +194,7 @@ export default function DiscoverPage() {
           onClick={() => setAutoRefresh(!autoRefresh)}
           className={`ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
             autoRefresh
-              ? "border-[#C8956C]/30 bg-[#C8956C]/10 text-[#C8956C]"
+              ? "border-[var(--lime)]/30 bg-[var(--lime)]/10 text-[var(--lime)]"
               : "border-[#262626] bg-[#141414] text-[#737373]"
           }`}
         >
@@ -268,7 +268,7 @@ export default function DiscoverPage() {
                     <div className="flex items-center gap-2">
                       <button
                         onClick={() => openProfile(trade.trader_address)}
-                        className="text-[#fafafa] text-sm font-medium hover:text-[#C8956C] transition-colors"
+                        className="text-[#fafafa] text-sm font-medium hover:text-[var(--lime)] transition-colors"
                       >
                         {trade.trader_name || truncateAddr(trade.trader_address)}
                       </button>

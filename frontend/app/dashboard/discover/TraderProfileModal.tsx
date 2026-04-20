@@ -117,7 +117,7 @@ export default function TraderProfileModal({
             {onCopy && address && (
               <button
                 onClick={() => onCopy(address)}
-                className="w-full py-2.5 rounded-lg bg-[#C8956C] text-[#0a0a0a] font-semibold text-sm hover:bg-[#d4a57c] transition-colors"
+                className="w-full py-2.5 rounded-lg bg-[var(--lime)] text-[#0a0a0a] font-semibold text-sm hover:bg-[var(--lime-dim)] transition-colors"
               >
                 Copy This Trader
               </button>
@@ -129,7 +129,7 @@ export default function TraderProfileModal({
                 onClick={() => setTab("positions")}
                 className={`px-3 py-2 text-sm font-medium border-b-2 transition-colors ${
                   tab === "positions"
-                    ? "border-[#C8956C] text-[#fafafa]"
+                    ? "border-[var(--lime)] text-[#fafafa]"
                     : "border-transparent text-[#737373] hover:text-[#a3a3a3]"
                 }`}
               >
@@ -139,7 +139,7 @@ export default function TraderProfileModal({
                 onClick={() => setTab("trades")}
                 className={`px-3 py-2 text-sm font-medium border-b-2 transition-colors ${
                   tab === "trades"
-                    ? "border-[#C8956C] text-[#fafafa]"
+                    ? "border-[var(--lime)] text-[#fafafa]"
                     : "border-transparent text-[#737373] hover:text-[#a3a3a3]"
                 }`}
               >

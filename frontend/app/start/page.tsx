@@ -114,35 +114,35 @@ export default function StartPage() {
           )}
 
           {statusMessage && !error && (
-            <div className="p-4 rounded-lg bg-[#C8956C]/10 border border-[#C8956C]/20 text-[#C8956C] text-sm">
+            <div className="p-4 rounded-lg bg-[var(--lime)]/10 border border-[var(--lime)]/20 text-[var(--lime)] text-sm">
               <div className="flex items-center gap-2">
                 {isLoading && (
-                  <div className="w-4 h-4 border-2 border-[#C8956C] border-t-transparent rounded-full animate-spin" />
+                  <div className="w-4 h-4 border-2 border-[var(--lime)] border-t-transparent rounded-full animate-spin" />
                 )}
                 <span>{statusMessage}</span>
               </div>
               {statusMessage.includes("Magic Link") && (
-                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                <div className="mt-2 text-xs text-[var(--lime-dim)]/80">
                   Check your email and click the link to continue. This page will update automatically.
                 </div>
               )}
               {statusMessage.includes("Checking") && (
-                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                <div className="mt-2 text-xs text-[var(--lime-dim)]/80">
                   Verifying your account...
                 </div>
               )}
               {statusMessage.includes("Redirecting") && (
-                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                <div className="mt-2 text-xs text-[var(--lime-dim)]/80">
                   Taking you to your dashboard...
                 </div>
               )}
               {statusMessage.includes("Setting up") && (
-                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                <div className="mt-2 text-xs text-[var(--lime-dim)]/80">
                   Preparing your onboarding flow...
                 </div>
               )}
               {statusMessage.includes("Restoring session") && (
-                <div className="mt-2 text-xs text-[#D4A97E]/80">
+                <div className="mt-2 text-xs text-[var(--lime-dim)]/80">
                   Please wait while we restore your session...
                 </div>
               )}
@@ -162,13 +162,13 @@ export default function StartPage() {
                 placeholder="you@example.com"
                 required
                 disabled={isLoading || isConnecting || !magicAvailable}
-                className="w-full h-12 px-4 rounded-lg bg-[#171717] border border-[#404040] text-[#fafafa] placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[#C8956C] focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full h-12 px-4 rounded-lg bg-[#171717] border border-[#404040] text-[#fafafa] placeholder:text-[#737373] focus:outline-none focus:ring-2 focus:ring-[var(--lime)] focus:border-transparent disabled:opacity-50 disabled:cursor-not-allowed"
               />
             </div>
             <button
               type="submit"
               disabled={isLoading || isConnecting || !emailInput.trim() || !magicAvailable}
-              className="w-full h-12 px-8 rounded-full bg-[#C8956C] text-[#0a0a0a] font-semibold text-base hover:bg-[#D4A97E] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full h-12 px-8 rounded-full bg-[var(--lime)] text-[#0a0a0a] font-semibold text-base hover:bg-[var(--lime-dim)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isLoading || isConnecting ? "Connecting..." : "Continue"}
             </button>

@@ -47,7 +47,7 @@ export default function OrderHistory() {
               <span
                 className={
                   order.status.toLowerCase() === "filled"
-                    ? "text-[#C8956C] text-xs font-semibold"
+                    ? "text-[var(--lime)] text-xs font-semibold"
                     : order.status.toLowerCase() === "cancelled"
                       ? "text-[#ef4444] text-xs font-medium"
                       : "text-[#a3a3a3] text-xs font-medium"

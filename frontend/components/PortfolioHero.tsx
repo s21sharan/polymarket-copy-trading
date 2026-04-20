@@ -1,58 +1,94 @@
 "use client";
 
+import { useState } from "react";
 import usePortfolio from "../hooks/usePortfolio";
 import useUsdcBalance from "../hooks/useUsdcBalance";
 import { useWallet } from "@/providers/WalletContext";
+import BigChart from "@/components/polyvest/BigChart";
+import LiveDot from "@/components/polyvest/LiveDot";
 
 interface PortfolioHeroProps {
   relationshipId?: string;
 }
 
+const periods = ["1H", "1D", "1W", "1M", "6M", "1Y", "ALL"];
+
 export default function PortfolioHero({ relationshipId }: PortfolioHeroProps) {
   const { safeAddress } = useWallet();
   const { balance, isLoading: balanceLoading, error: balanceError } = useUsdcBalance(safeAddress);
   const { portfolio, isLoading: portfolioLoading, error: portfolioError } = usePortfolio(relationshipId);
+  const [activePeriod, setActivePeriod] = useState("1W");
 
   const isLoading = balanceLoading;
 
   if (isLoading) {
     return (
-      <div className="animate-pulse">
-        <div className="h-4 w-28 bg-[#262626] rounded mb-2" />
-        <div className="h-12 w-44 bg-[#262626] rounded" />
-        <div className="h-5 w-24 bg-[#262626] rounded mt-4" />
+      <div className="app-frame p-8 animate-pulse">
+        <div className="h-4 w-28 bg-[var(--ink-3)] rounded mb-3" />
+        <div className="h-14 w-48 bg-[var(--ink-3)] rounded mb-4" />
+        <div className="h-32 w-full bg-[var(--ink-3)] rounded" />
       </div>
     );
   }
 
   return (
-    <div>
-      <p className="text-[#737373] text-sm mb-1">Wallet balance (USDC on Polygon)</p>
-      <p className="text-[#fafafa] text-4xl font-semibold tracking-tight tabular-nums">
-        ${balance}
-      </p>
-      {balanceError && (
-        <p className="text-[#ef4444] text-sm mt-1">{balanceError}</p>
-      )}
-      {portfolio && (
-        <>
-          <p className="text-[#737373] text-sm mt-4 mb-0.5">Copy allocation</p>
-          <p className="text-[#a3a3a3] text-lg tabular-nums">
-            ${portfolio.totalValue.toFixed(2)} USDC
-          </p>
-        </>
-      )}
-      {portfolioError && !portfolio && (
-        <p className="text-[#ef4444] text-sm mt-1">{portfolioError}</p>
-      )}
-      {portfolio && (
-        <p className="text-[#a3a3a3] text-sm mt-3">
-          Copy trading ·{" "}
-          <span className={portfolio.active ? "text-[#C8956C] font-medium" : "text-[#a3a3a3]"}>
-            {portfolio.active ? "Active" : "Paused"}
+    <div className="app-frame p-8">
+      {/* Header row */}
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-xs font-mono text-[var(--mute)] uppercase tracking-wider">
+          Portfolio value
+        </span>
+        <LiveDot />
+      </div>
+
+      {/* Big balance number */}
+      <div className="mb-1">
+        <span
+          className="text-5xl sm:text-6xl tracking-tight text-[var(--text)]"
+          style={{ fontFamily: "var(--font-instrument)" }}
+        >
+          <span className="hl">${balance}</span>
+        </span>
+      </div>
+
+      {/* Status line */}
+      <div className="flex items-center gap-3 mb-6">
+        {portfolio && (
+          <span className={`text-sm font-mono ${portfolio.active ? "text-[var(--lime)]" : "text-[var(--mute)]"}`}>
+            {portfolio.active ? "Actively copying" : "Paused"}
           </span>
-        </p>
-      )}
+        )}
+        {portfolio && (
+          <span className="text-sm text-[var(--mute)]">
+            Allocation: ${portfolio.totalValue.toFixed(2)}
+          </span>
+        )}
+        {balanceError && (
+          <span className="text-sm text-[var(--danger)]">{balanceError}</span>
+        )}
+        {portfolioError && !portfolio && (
+          <span className="text-sm text-[var(--danger)]">{portfolioError}</span>
+        )}
+      </div>
+
+      {/* Chart */}
+      <div className="w-full h-[140px] mb-4">
+        <BigChart seed={balance || "portfolio"} h={140} />
+      </div>
+
+      {/* Period pills */}
+      <div className="flex items-center gap-1">
+        {periods.map((p) => (
+          <button
+            key={p}
+            type="button"
+            onClick={() => setActivePeriod(p)}
+            className={`pill text-xs ${p === activePeriod ? "active" : ""}`}
+          >
+            {p}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
