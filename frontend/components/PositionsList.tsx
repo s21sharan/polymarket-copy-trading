@@ -1,75 +1,77 @@
 "use client";
 
-import usePositions from "../hooks/usePositions";
+import Sparkline from "@/components/polyvest/Sparkline";
+import type { PortfolioPosition } from "@/lib/api";
 
-export default function PositionsList() {
-  const { positions, isLoading, error } = usePositions();
+interface PositionsListProps {
+  positions: PortfolioPosition[];
+}
+
+function formatPnl(value: number): string {
+  const sign = value >= 0 ? "+" : "";
+  return `${sign}$${Math.abs(value).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+}
+
+export default function PositionsList({ positions }: PositionsListProps) {
+  if (positions.length === 0) {
+    return (
+      <div className="app-frame p-8 text-center">
+        <p className="text-[var(--mute)] text-sm">No open positions yet</p>
+      </div>
+    );
+  }
 
   return (
-    <section>
-      <h2 className="text-[#fafafa] font-semibold text-base mb-1">Positions</h2>
-      <p className="text-[#737373] text-sm mb-4">Your active copy positions</p>
-
-      {isLoading && (
-        <div className="divide-y divide-[#262626]">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="py-4 animate-pulse flex justify-between items-center">
-              <div className="h-4 w-32 bg-[#262626] rounded" />
-              <div className="h-4 w-16 bg-[#262626] rounded" />
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 14 }}>
+      {positions.map((p) => {
+        const pnlPositive = p.total_pnl >= 0;
+        const isYes = p.outcome_index === 0 || p.outcome.toLowerCase() === "yes";
+        return (
+          <div key={p.asset} className="tc lift" style={{ padding: 18 }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <span
+                className="pill"
+                style={isYes
+                  ? { background: "var(--lime)", color: "var(--ink)", borderColor: "var(--lime)" }
+                  : { background: "#2a2a27", color: "#cfd1cb" }}
+              >
+                {p.outcome}
+              </span>
+              <span className="mono" style={{ fontSize: 11, color: "#9AA09A" }}>
+                {p.size.toFixed(0)} shares
+              </span>
             </div>
-          ))}
-        </div>
-      )}
-
-      {!isLoading && error && (
-        <p className="text-[#ef4444] text-sm py-4">{error}</p>
-      )}
-
-      {!isLoading && !error && positions.length === 0 && (
-        <p className="text-[#737373] text-sm py-6">No positions yet</p>
-      )}
-
-      {!isLoading && !error && positions.length > 0 && (
-        <div className="rounded-xl border border-[#262626] overflow-hidden bg-[#141414]">
-          {positions.map((position) => (
-            <div
-              key={position.id}
-              className="flex items-center justify-between py-4 px-4 border-b border-[#262626] last:border-b-0"
-            >
-              <div className="min-w-0">
-                <p className="text-[#fafafa] font-medium text-sm truncate">
-                  {position.market}
-                </p>
-                <p className="text-[#737373] text-xs mt-0.5">
-                  {position.size} @ ${position.price}
-                </p>
+            <div style={{ fontSize: 15, fontWeight: 500, marginTop: 12, lineHeight: 1.35 }}>
+              {p.title}
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <Sparkline
+                seed={p.asset}
+                w={300}
+                h={40}
+                up={pnlPositive}
+                color={pnlPositive ? "var(--lime)" : "#FF6B5B"}
+              />
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", marginTop: 10 }}>
+              <div>
+                <div className="mono" style={{ fontSize: 10, color: "#777", letterSpacing: ".08em" }}>
+                  SIZE · ENTRY
+                </div>
+                <div className="mono" style={{ fontSize: 12, color: "#cfd1cb", marginTop: 2 }}>
+                  ${p.current_value.toFixed(0)} · ${p.avg_price.toFixed(2)}
+                </div>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
-                {position.pnl !== undefined && (
-                  <span
-                    className={
-                      position.pnl >= 0
-                        ? "text-[var(--lime)] font-semibold text-sm tabular-nums"
-                        : "text-[#ef4444] font-semibold text-sm tabular-nums"
-                    }
-                  >
-                    {position.pnl >= 0 ? "+" : ""}${position.pnl.toFixed(2)}
-                  </span>
-                )}
-                <span
-                  className={
-                    position.side.toLowerCase() === "buy"
-                      ? "text-[var(--lime)] text-xs font-medium"
-                      : "text-[#a3a3a3] text-xs font-medium"
-                  }
-                >
-                  {position.side}
-                </span>
+              <div
+                className="serif tabular"
+                style={{ fontSize: 24, color: pnlPositive ? "var(--lime)" : "#FF6B5B" }}
+              >
+                {formatPnl(p.total_pnl)}
               </div>
             </div>
-          ))}
-        </div>
-      )}
-    </section>
+          </div>
+        );
+      })}
+    </div>
   );
 }
