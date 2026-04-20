@@ -622,3 +622,125 @@ export async function getLeadersFromMockApi(): Promise<Leader[]> {
 export async function getAdminLeaders(): Promise<Leader[]> {
   return mockApiRequest<Leader[]>('/admin/leaders');
 }
+
+// ============================================================================
+// Leaderboard API
+// ============================================================================
+
+export interface LeaderboardTrader {
+  id: string;
+  proxy_wallet: string;
+  username: string | null;
+  profile_image: string | null;
+  x_username: string | null;
+  leaderboard_rank: number | null;
+  category: string;
+  primary_category: string;
+  total_pnl: number;
+  total_volume: number;
+  roi: number | null;
+  roi_percent: number | null;
+  win_rate: number | null;
+  sharpe_ratio: number | null;
+  sortino_ratio: number | null;
+  max_drawdown: number | null;
+  profit_factor: number | null;
+  copy_score: number | null;
+  trade_count: number | null;
+  avg_trade_size: number | null;
+  tier: string | null;
+  red_flags: string[];
+  recommendation: string | null;
+  track_record_days: number | null;
+  copiers_count: number;
+  last_trade_at: string | null;
+  is_active: boolean;
+}
+
+export interface LeaderboardResponse {
+  traders: LeaderboardTrader[];
+  total: number;
+  categories: string[];
+}
+
+export type LeaderboardSortBy = 'pnl' | 'roi' | 'win_rate' | 'sharpe' | 'copy_score' | 'copiers' | 'trade_count';
+
+/** Fetch leaderboard with optional category, sort, and pagination filters. */
+export async function getLeaderboard(params?: {
+  category?: string;
+  sort_by?: LeaderboardSortBy;
+  limit?: number;
+  offset?: number;
+  min_pnl?: number;
+}): Promise<LeaderboardResponse> {
+  const searchParams = new URLSearchParams();
+  if (params?.category) searchParams.set('category', params.category);
+  if (params?.sort_by) searchParams.set('sort_by', params.sort_by);
+  if (params?.limit) searchParams.set('limit', params.limit.toString());
+  if (params?.offset) searchParams.set('offset', params.offset.toString());
+  if (params?.min_pnl) searchParams.set('min_pnl', params.min_pnl.toString());
+  const qs = searchParams.toString();
+  return apiRequest<LeaderboardResponse>(`/leaderboard${qs ? `?${qs}` : ''}`);
+}
+
+/** Trigger a background leaderboard sync (fetch + enrich from PolyVision). */
+export async function syncLeaderboard(): Promise<{ status: string; message: string }> {
+  return apiRequest('/leaderboard/sync', { method: 'POST' });
+}
+
+// ============================================================================
+// Portfolio (dashboard endpoint)
+// ============================================================================
+
+export interface PortfolioPosition {
+  asset: string;
+  condition_id: string;
+  title: string;
+  outcome: string;
+  outcome_index: number;
+  size: number;
+  avg_price: number;
+  cur_price: number;
+  current_value: number;
+  initial_value: number;
+  unrealized_pnl: number;
+  realized_pnl: number;
+  total_pnl: number;
+}
+
+export interface PortfolioOrder {
+  id: string;
+  token_id: string;
+  market_question: string | null;
+  outcome: string | null;
+  side: string;
+  size: number;
+  limit_price: number;
+  status: string;
+  filled_size: number;
+  avg_fill_price: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PortfolioSummary {
+  total_value: number;
+  total_unrealized_pnl: number;
+  total_realized_pnl: number;
+  total_pnl: number;
+  position_count: number;
+  allocation_usdc: number;
+}
+
+export interface PortfolioResponse {
+  session_key_address: string | null;
+  positions: PortfolioPosition[];
+  orders: PortfolioOrder[];
+  summary: PortfolioSummary;
+}
+
+export async function getPortfolio(
+  relationshipId: string
+): Promise<PortfolioResponse> {
+  return apiRequest<PortfolioResponse>(`/portfolio/${relationshipId}`);
+}
