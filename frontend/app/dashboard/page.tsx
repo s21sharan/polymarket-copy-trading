@@ -235,7 +235,7 @@ export default function DashboardOverviewPage() {
         title="Live mirrors"
         kicker={`[ POSITIONS · ${positions.length} OPEN ]`}
       >
-        <PositionsList positions={positions} />
+        <PositionsList positions={positions} orders={orders} summary={summary} />
       </Section>
 
       {/* Trade Activity */}

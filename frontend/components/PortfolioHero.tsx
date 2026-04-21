@@ -76,7 +76,7 @@ export default function PortfolioHero({
       <div style={{ marginTop: 24 }}>
         <BigChart seed={sessionKeyAddress || "portfolio"} h={220} />
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12, marginTop: 22 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 12, marginTop: 22 }}>
         <KPI
           label="Realized P&L"
           value={formatUsd(summary?.total_realized_pnl ?? 0)}
@@ -88,7 +88,6 @@ export default function PortfolioHero({
           value={formatUsd(summary?.total_unrealized_pnl ?? 0)}
           positive={(summary?.total_unrealized_pnl ?? 0) >= 0}
         />
-        <KPI label="Projected" value="--" />
         <KPI
           label="Net change"
           value={formatUsd(totalPnl)}

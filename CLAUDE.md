@@ -306,3 +306,12 @@ Debugged live Polymarket trade flow end-to-end for the first time and found/fixe
 ### 2026-04-20 — Leaderboard & Trader Discovery Pipeline
 
 Scraped 948 profitable traders across 7 Polymarket categories, enriched via PolyVision `/v1/score` + `/v1/analyze`, stored in `trader_profiles` with `primary_category` tagging. Frontend Leaders page with category filter pills, sort dropdown (PnL/ROI/Win Rate/Sharpe/Copy Score/Copiers), tier badges, red flags. New modules: `leaderboard_fetcher.rs`, `leaderboard_db.rs`, `leaderboard_handlers.rs`. Migration: `20260420000001_trader_profiles_enrich.sql`. `POST /leaderboard/sync` triggers background enrichment. Key fix: Polymarket returns `rank` as string — custom serde deserializer. PolyVision trial tier ~10 req/min — concurrency=1, 3s delay.
+
+## graphify
+
+This project has a graphify knowledge graph at graphify-out/.
+
+Rules:
+- Before answering architecture or codebase questions, read graphify-out/GRAPH_REPORT.md for god nodes and community structure
+- If graphify-out/wiki/index.md exists, navigate it instead of reading raw files
+- After modifying code files in this session, run `graphify update .` to keep the graph current (AST-only, no API cost)
