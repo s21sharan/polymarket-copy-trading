@@ -1055,6 +1055,7 @@ pub async fn get_portfolio(
 
     // 4. Get orders from DB
     let orders = db::get_portfolio_orders(&pool, relationship_id, 50).await?;
+    let fee_summary = db::get_fee_summary(&pool, relationship_id).await?;
 
     // 5. Compute summary
     let total_value: f64 = positions.iter().map(|p| p.current_value).sum();
@@ -1069,6 +1070,9 @@ pub async fn get_portfolio(
         total_pnl,
         position_count: positions.len(),
         allocation_usdc: allocation_f64,
+        accrued_fees_usdc: fee_summary.accrued_usdc,
+        collected_fees_usdc: fee_summary.collected_usdc,
+        unsettled_fees_usdc: fee_summary.unsettled_usdc,
     };
 
     Ok(Json(PortfolioResponse {

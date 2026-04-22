@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::error::{ApiError, Result};
 use crate::types::{
     LeaderDeltaResponse, LeaderResponse, OrderSummary, PlanSummary, RelationshipDetail,
-    RelationshipListItem, RelationshipStatusResponse,
+    RelationshipListItem, RelationshipStatusResponse, FeeSummary,
 };
 
 /// Get all active leaders.
@@ -1139,11 +1139,45 @@ pub async fn get_relationship_status(
         })
         .collect();
 
+    let fee_summary = get_fee_summary(pool, relationship_id).await?;
+
     Ok(RelationshipStatusResponse {
         relationship,
         recent_plans,
         recent_orders,
+        fee_summary,
     })
+}
+
+pub async fn get_fee_summary(pool: &PgPool, relationship_id: Uuid) -> Result<FeeSummary> {
+    let row = sqlx::query(
+        r#"
+        SELECT accrued_usdc::text AS accrued_usdc, collected_usdc::text AS collected_usdc
+        FROM fee_balances
+        WHERE relationship_id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .fetch_optional(pool)
+    .await?;
+
+    if let Some(row) = row {
+        let accrued = Decimal::from_str(&row.get::<String, _>("accrued_usdc")).unwrap_or(Decimal::ZERO);
+        let collected = Decimal::from_str(&row.get::<String, _>("collected_usdc")).unwrap_or(Decimal::ZERO);
+        let unsettled = accrued - collected;
+        use rust_decimal::prelude::ToPrimitive;
+        Ok(FeeSummary {
+            accrued_usdc: accrued.to_f64().unwrap_or(0.0),
+            collected_usdc: collected.to_f64().unwrap_or(0.0),
+            unsettled_usdc: unsettled.to_f64().unwrap_or(0.0),
+        })
+    } else {
+        Ok(FeeSummary {
+            accrued_usdc: 0.0,
+            collected_usdc: 0.0,
+            unsettled_usdc: 0.0,
+        })
+    }
 }
 
 /// Get risk limits from a relationship for session key policy.

@@ -25,3 +25,5 @@ async-trait = "0.1"
 hex = "0.4"
 rand = "0.8"
 reqwest = { version = "0.11", features = ["json"] }
+k256 = "0.13"
+sha3 = "0.10"

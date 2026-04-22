@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS trader_profiles (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_trader_profiles_category ON trader_profiles(category);
-CREATE INDEX idx_trader_profiles_pnl ON trader_profiles(total_pnl DESC);
-CREATE INDEX idx_trader_profiles_active ON trader_profiles(is_active) WHERE is_active = true;
-CREATE INDEX idx_trader_profiles_last_trade ON trader_profiles(last_trade_at DESC NULLS LAST);
+CREATE INDEX IF NOT EXISTS idx_trader_profiles_category ON trader_profiles(category);
+CREATE INDEX IF NOT EXISTS idx_trader_profiles_pnl ON trader_profiles(total_pnl DESC);
+CREATE INDEX IF NOT EXISTS idx_trader_profiles_active ON trader_profiles(is_active) WHERE is_active = true;
+CREATE INDEX IF NOT EXISTS idx_trader_profiles_last_trade ON trader_profiles(last_trade_at DESC NULLS LAST);
