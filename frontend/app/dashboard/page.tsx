@@ -175,6 +175,7 @@ export default function DashboardOverviewPage() {
           summary={summary}
           usdcBalance={(parseFloat(safeUsdcBalance || "0") + parseFloat(sessionKeyUsdcBalance || "0")).toFixed(2)}
           sessionKeyAddress={portfolio?.session_key_address ?? null}
+          relationshipId={relationshipId}
         />
 
         {/* Right: Risk + Leader */}

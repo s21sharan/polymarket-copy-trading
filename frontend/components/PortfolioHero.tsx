@@ -4,6 +4,7 @@ import { useState } from "react";
 import BigChart from "@/components/polyvest/BigChart";
 import LiveDot from "@/components/polyvest/LiveDot";
 import KPI from "@/components/polyvest/KPI";
+import usePortfolioHistory from "@/hooks/usePortfolioHistory";
 import type { PortfolioSummary } from "@/lib/api";
 
 interface PortfolioHeroProps {
@@ -11,6 +12,7 @@ interface PortfolioHeroProps {
   usdcBalance: string;
   sessionKeyAddress: string | null;
   leaderName?: string;
+  relationshipId?: string;
 }
 
 const periods = ["1H", "1D", "1W", "1M", "6M", "1Y", "ALL"];
@@ -28,8 +30,10 @@ export default function PortfolioHero({
   usdcBalance,
   sessionKeyAddress,
   leaderName,
+  relationshipId,
 }: PortfolioHeroProps) {
   const [activePeriod, setActivePeriod] = useState("1W");
+  const { history } = usePortfolioHistory(relationshipId, activePeriod);
 
   const totalValue = (summary?.total_value ?? 0) + parseFloat(usdcBalance || "0");
   const totalPnl = summary?.total_pnl ?? 0;
@@ -74,7 +78,11 @@ export default function PortfolioHero({
         </div>
       </div>
       <div style={{ marginTop: 24 }}>
-        <BigChart seed={sessionKeyAddress || "portfolio"} h={220} />
+        <BigChart
+          seed={sessionKeyAddress || "portfolio"}
+          h={220}
+          dataPoints={history?.points}
+        />
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 12, marginTop: 22 }}>
         <KPI
