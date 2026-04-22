@@ -473,3 +473,26 @@ pub struct PortfolioResponse {
     pub orders: Vec<PortfolioOrder>,
     pub summary: PortfolioSummary,
 }
+
+/// A single point on the portfolio equity curve.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortfolioHistoryPoint {
+    pub timestamp: DateTime<Utc>,
+    pub value: f64,
+    pub pnl: f64,
+}
+
+/// Query parameters for portfolio history.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PortfolioHistoryQuery {
+    /// Time period: 1H, 1D, 1W, 1M, 6M, 1Y, ALL
+    pub period: Option<String>,
+}
+
+/// Portfolio history response.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortfolioHistoryResponse {
+    pub points: Vec<PortfolioHistoryPoint>,
+    pub allocation_usdc: f64,
+    pub period: String,
+}

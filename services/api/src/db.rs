@@ -1529,6 +1529,76 @@ pub async fn get_portfolio_orders(
     Ok(orders)
 }
 
+/// Get portfolio equity history by reconstructing from fills.
+///
+/// Joins fills → orders (via client_order_id) filtered by relationship_id,
+/// then computes a cumulative P&L curve starting from allocation_usdc.
+///
+/// Returns (allocation_usdc, Vec<(timestamp, cumulative_value, cumulative_pnl)>).
+pub async fn get_portfolio_history(
+    pool: &PgPool,
+    relationship_id: uuid::Uuid,
+    since: chrono::DateTime<chrono::Utc>,
+) -> Result<(f64, Vec<(chrono::DateTime<chrono::Utc>, f64, f64)>)> {
+    // Get allocation
+    let rel = get_relationship(pool, relationship_id).await?;
+    let allocation = rust_decimal::prelude::ToPrimitive::to_f64(&rel.allocation_usdc).unwrap_or(0.0);
+
+    // Query fills joined through orders for this relationship
+    // Cast side enum to text for easy matching
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            o.side::text as side,
+            CAST(f.filled_size AS float8) as filled_size,
+            CAST(f.avg_price AS float8) as avg_price,
+            CAST(f.fee_paid AS float8) as fee_paid,
+            f.fill_time
+        FROM fills f
+        JOIN orders o ON f.client_order_id = o.client_order_id
+        WHERE o.relationship_id = $1
+          AND f.fill_time >= $2
+        ORDER BY f.fill_time ASC
+        "#,
+    )
+    .bind(relationship_id)
+    .bind(since)
+    .fetch_all(pool)
+    .await?;
+
+    // Reconstruct equity curve:
+    // BUY: we spend (size * price + fee) cash, gain position value
+    // SELL: we gain (size * price - fee) cash, lose position value
+    // For the chart we track cumulative realized P&L from trades.
+    let mut cumulative_pnl = 0.0_f64;
+    let mut points = Vec::with_capacity(rows.len() + 1);
+
+    // Starting point
+    points.push((since, allocation, 0.0));
+
+    for row in &rows {
+        let side: String = row.get("side");
+        let filled_size: f64 = row.get("filled_size");
+        let avg_price: f64 = row.get("avg_price");
+        let fee: f64 = row.get("fee_paid");
+        let fill_time: chrono::DateTime<chrono::Utc> = row.get("fill_time");
+
+        let notional = filled_size * avg_price;
+
+        // BUY: cash outflow = notional + fee (position acquired)
+        // SELL: cash inflow = notional - fee (position liquidated)
+        match side.as_str() {
+            "SELL" => cumulative_pnl += notional - fee,
+            "BUY" => cumulative_pnl -= notional + fee,
+            _ => {}
+        }
+
+        points.push((fill_time, allocation + cumulative_pnl, cumulative_pnl));
+    }
+
+    Ok((allocation, points))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

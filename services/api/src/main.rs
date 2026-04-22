@@ -104,6 +104,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/copy/:id/pause", post(handlers::pause_relationship))
         .route("/copy/:id/status", get(handlers::get_relationship_status))
         .route("/portfolio/:id", get(handlers::get_portfolio))
+        .route("/portfolio/:id/history", get(handlers::get_portfolio_history))
         .route("/copy/:id", patch(handlers::update_relationship))
         .route("/copy/:id", delete(handlers::delete_relationship))
         .route("/session-keys", post(handlers::create_session_key))

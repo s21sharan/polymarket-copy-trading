@@ -1083,6 +1083,43 @@ pub async fn get_portfolio(
     }))
 }
 
+/// Get portfolio equity history for charting.
+pub async fn get_portfolio_history(
+    State(pool): State<PgPool>,
+    Path(relationship_id): Path<Uuid>,
+    Query(params): Query<crate::types::PortfolioHistoryQuery>,
+) -> Result<Json<crate::types::PortfolioHistoryResponse>> {
+    let period = params.period.unwrap_or_else(|| "1W".to_string());
+
+    let since = match period.as_str() {
+        "1H" => Utc::now() - Duration::hours(1),
+        "1D" => Utc::now() - Duration::days(1),
+        "1W" => Utc::now() - Duration::weeks(1),
+        "1M" => Utc::now() - Duration::days(30),
+        "6M" => Utc::now() - Duration::days(180),
+        "1Y" => Utc::now() - Duration::days(365),
+        "ALL" => Utc::now() - Duration::days(3650), // ~10 years
+        _ => Utc::now() - Duration::weeks(1),
+    };
+
+    let (allocation, raw_points) = db::get_portfolio_history(&pool, relationship_id, since).await?;
+
+    let points: Vec<crate::types::PortfolioHistoryPoint> = raw_points
+        .into_iter()
+        .map(|(ts, value, pnl)| crate::types::PortfolioHistoryPoint {
+            timestamp: ts,
+            value,
+            pnl,
+        })
+        .collect();
+
+    Ok(Json(crate::types::PortfolioHistoryResponse {
+        points,
+        allocation_usdc: allocation,
+        period,
+    }))
+}
+
 #[cfg(test)]
 mod portfolio_tests {
     use crate::types::PortfolioPosition;
