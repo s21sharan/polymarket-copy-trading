@@ -744,3 +744,24 @@ export async function getPortfolio(
 ): Promise<PortfolioResponse> {
   return apiRequest<PortfolioResponse>(`/portfolio/${relationshipId}`);
 }
+
+export interface PortfolioHistoryPoint {
+  timestamp: string;
+  value: number;
+  pnl: number;
+}
+
+export interface PortfolioHistoryResponse {
+  points: PortfolioHistoryPoint[];
+  allocation_usdc: number;
+  period: string;
+}
+
+export async function getPortfolioHistory(
+  relationshipId: string,
+  period: string = "1W"
+): Promise<PortfolioHistoryResponse> {
+  return apiRequest<PortfolioHistoryResponse>(
+    `/portfolio/${relationshipId}/history?period=${period}`
+  );
+}
