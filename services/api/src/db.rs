@@ -1529,6 +1529,38 @@ pub async fn get_portfolio_orders(
     Ok(orders)
 }
 
+/// Build equity curve from a list of fills (pure computation, no DB).
+///
+/// Each fill is (side, filled_size, avg_price, fee_paid, fill_time).
+/// Returns Vec<(timestamp, cumulative_value, cumulative_pnl)>.
+pub fn build_equity_curve(
+    allocation: f64,
+    since: chrono::DateTime<chrono::Utc>,
+    fills: &[(String, f64, f64, f64, chrono::DateTime<chrono::Utc>)],
+) -> Vec<(chrono::DateTime<chrono::Utc>, f64, f64)> {
+    let mut cumulative_pnl = 0.0_f64;
+    let mut points = Vec::with_capacity(fills.len() + 1);
+
+    // Starting point
+    points.push((since, allocation, 0.0));
+
+    for (side, filled_size, avg_price, fee, fill_time) in fills {
+        let notional = filled_size * avg_price;
+
+        // BUY: cash outflow = notional + fee (position acquired)
+        // SELL: cash inflow = notional - fee (position liquidated)
+        match side.as_str() {
+            "SELL" => cumulative_pnl += notional - fee,
+            "BUY" => cumulative_pnl -= notional + fee,
+            _ => {}
+        }
+
+        points.push((*fill_time, allocation + cumulative_pnl, cumulative_pnl));
+    }
+
+    points
+}
+
 /// Get portfolio equity history by reconstructing from fills.
 ///
 /// Joins fills → orders (via client_order_id) filtered by relationship_id,
@@ -1566,36 +1598,21 @@ pub async fn get_portfolio_history(
     .fetch_all(pool)
     .await?;
 
-    // Reconstruct equity curve:
-    // BUY: we spend (size * price + fee) cash, gain position value
-    // SELL: we gain (size * price - fee) cash, lose position value
-    // For the chart we track cumulative realized P&L from trades.
-    let mut cumulative_pnl = 0.0_f64;
-    let mut points = Vec::with_capacity(rows.len() + 1);
+    // Parse rows into fill tuples
+    let fills: Vec<(String, f64, f64, f64, chrono::DateTime<chrono::Utc>)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.get::<String, _>("side"),
+                row.get::<f64, _>("filled_size"),
+                row.get::<f64, _>("avg_price"),
+                row.get::<f64, _>("fee_paid"),
+                row.get::<chrono::DateTime<chrono::Utc>, _>("fill_time"),
+            )
+        })
+        .collect();
 
-    // Starting point
-    points.push((since, allocation, 0.0));
-
-    for row in &rows {
-        let side: String = row.get("side");
-        let filled_size: f64 = row.get("filled_size");
-        let avg_price: f64 = row.get("avg_price");
-        let fee: f64 = row.get("fee_paid");
-        let fill_time: chrono::DateTime<chrono::Utc> = row.get("fill_time");
-
-        let notional = filled_size * avg_price;
-
-        // BUY: cash outflow = notional + fee (position acquired)
-        // SELL: cash inflow = notional - fee (position liquidated)
-        match side.as_str() {
-            "SELL" => cumulative_pnl += notional - fee,
-            "BUY" => cumulative_pnl -= notional + fee,
-            _ => {}
-        }
-
-        points.push((fill_time, allocation + cumulative_pnl, cumulative_pnl));
-    }
-
+    let points = build_equity_curve(allocation, since, &fills);
     Ok((allocation, points))
 }
 
@@ -1645,5 +1662,82 @@ mod tests {
         let leaders = get_leaders(&pool).await.unwrap();
         // We can't assert the exact count, just that it succeeds
         assert!(leaders.iter().all(|l| l.is_active));
+    }
+
+    #[test]
+    fn test_equity_curve_empty_fills() {
+        let now = chrono::Utc::now();
+        let allocation = 1000.0;
+        let fills = vec![];
+
+        let points = build_equity_curve(allocation, now, &fills);
+        assert_eq!(points.len(), 1);
+        assert_eq!(points[0].1, 1000.0); // value = allocation
+        assert_eq!(points[0].2, 0.0);    // pnl = 0
+    }
+
+    #[test]
+    fn test_equity_curve_buy_then_sell() {
+        let now = chrono::Utc::now();
+        let allocation = 1000.0;
+        let t1 = now + chrono::Duration::minutes(1);
+        let t2 = now + chrono::Duration::minutes(5);
+
+        let fills = vec![
+            // BUY 100 shares at $0.50, fee $1
+            ("BUY".to_string(), 100.0, 0.50, 1.0, t1),
+            // SELL 100 shares at $0.70, fee $1
+            ("SELL".to_string(), 100.0, 0.70, 1.0, t2),
+        ];
+
+        let points = build_equity_curve(allocation, now, &fills);
+        assert_eq!(points.len(), 3);
+
+        // After BUY: pnl = -(100*0.50 + 1) = -51
+        assert!((points[1].2 - (-51.0)).abs() < 0.001);
+        assert!((points[1].1 - (1000.0 - 51.0)).abs() < 0.001);
+
+        // After SELL: pnl = -51 + (100*0.70 - 1) = -51 + 69 = 18
+        assert!((points[2].2 - 18.0).abs() < 0.001);
+        assert!((points[2].1 - 1018.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_equity_curve_multiple_buys() {
+        let now = chrono::Utc::now();
+        let allocation = 500.0;
+        let t1 = now + chrono::Duration::seconds(10);
+        let t2 = now + chrono::Duration::seconds(20);
+
+        let fills = vec![
+            ("BUY".to_string(), 50.0, 0.40, 0.5, t1),
+            ("BUY".to_string(), 30.0, 0.45, 0.3, t2),
+        ];
+
+        let points = build_equity_curve(allocation, now, &fills);
+        assert_eq!(points.len(), 3);
+
+        // After first BUY: pnl = -(50*0.40 + 0.5) = -20.5
+        assert!((points[1].2 - (-20.5)).abs() < 0.001);
+
+        // After second BUY: pnl = -20.5 - (30*0.45 + 0.3) = -20.5 - 13.8 = -34.3
+        assert!((points[2].2 - (-34.3)).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_equity_curve_preserves_timestamps() {
+        let now = chrono::Utc::now();
+        let t1 = now + chrono::Duration::hours(1);
+        let t2 = now + chrono::Duration::hours(2);
+
+        let fills = vec![
+            ("BUY".to_string(), 10.0, 0.50, 0.0, t1),
+            ("SELL".to_string(), 10.0, 0.60, 0.0, t2),
+        ];
+
+        let points = build_equity_curve(100.0, now, &fills);
+        assert_eq!(points[0].0, now);
+        assert_eq!(points[1].0, t1);
+        assert_eq!(points[2].0, t2);
     }
 }
