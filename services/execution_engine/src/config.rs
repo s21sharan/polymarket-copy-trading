@@ -1,6 +1,8 @@
 //! Configuration for the Execution Engine service.
 
 use std::env;
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 
 use crate::error::{ExecutionEngineError, Result};
 
@@ -19,6 +21,7 @@ pub const DEFAULT_BOOK_INITIAL_WAIT_MS: u64 = 8000;
 /// Default maximum price deviation from book mid (fraction). Orders with
 /// limit/mid ratio outside [1 - threshold, 1 + threshold] are skipped.
 pub const DEFAULT_MAX_PRICE_DEVIATION_FROM_MID: f64 = 0.20;
+pub const DEFAULT_COPY_FEE_CENTS_PER_SHARE: Decimal = dec!(0);
 
 /// Configuration for the Execution Engine service.
 #[derive(Debug, Clone)]
@@ -47,6 +50,10 @@ pub struct Config {
     /// Maximum allowed deviation of limit price from book mid price (fraction).
     /// Orders outside this range are skipped. E.g. 0.20 = skip if > 20% from mid.
     pub max_price_deviation_from_mid: f64,
+
+    /// Optional execution price skew to reflect platform fees in the quoted limit:
+    /// buy limits are increased and sell limits are decreased by this amount.
+    pub copy_fee_cents_per_share: Decimal,
 }
 
 impl Config {
@@ -100,6 +107,11 @@ impl Config {
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_MAX_PRICE_DEVIATION_FROM_MID);
 
+        let copy_fee_cents_per_share = env::var("COPY_FEE_CENTS_PER_SHARE")
+            .ok()
+            .and_then(|s| s.parse::<Decimal>().ok())
+            .unwrap_or(DEFAULT_COPY_FEE_CENTS_PER_SHARE);
+
         Ok(Self {
             database_url,
             redis_url,
@@ -109,6 +121,7 @@ impl Config {
             book_stale_ms,
             book_initial_wait_ms,
             max_price_deviation_from_mid,
+            copy_fee_cents_per_share,
         })
     }
 }

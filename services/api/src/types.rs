@@ -199,6 +199,14 @@ pub struct RelationshipStatusResponse {
     pub relationship: RelationshipDetail,
     pub recent_plans: Vec<PlanSummary>,
     pub recent_orders: Vec<OrderSummary>,
+    pub fee_summary: FeeSummary,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FeeSummary {
+    pub accrued_usdc: f64,
+    pub collected_usdc: f64,
+    pub unsettled_usdc: f64,
 }
 
 /// Detailed relationship information.
@@ -452,6 +460,9 @@ pub struct PortfolioSummary {
     pub total_pnl: f64,
     pub position_count: usize,
     pub allocation_usdc: f64,
+    pub accrued_fees_usdc: f64,
+    pub collected_fees_usdc: f64,
+    pub unsettled_fees_usdc: f64,
 }
 
 /// Full portfolio response for the dashboard.

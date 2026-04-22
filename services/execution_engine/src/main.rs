@@ -31,6 +31,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(
         consumer_name = %config.consumer_name,
         max_slippage_bps = config.max_slippage_bps,
+        copy_fee_cents_per_share = %config.copy_fee_cents_per_share,
         book_stale_ms = config.book_stale_ms,
         book_initial_wait_ms = config.book_initial_wait_ms,
         read_block_ms = config.read_block_ms,

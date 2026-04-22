@@ -378,6 +378,7 @@ async fn process_plan(
                     config.max_slippage_bps,
                     config.book_stale_ms,
                     config.max_price_deviation_from_mid,
+                    config.copy_fee_cents_per_share,
                 ) {
                     Ok(i) => i,
                     Err(ExecutionEngineError::PriceDeviationTooLarge(detail)) => {

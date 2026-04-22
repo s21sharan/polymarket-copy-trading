@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::db::{
     get_order_by_client_id, insert_fill, is_mock_wallet_by_relationship,
-    update_mock_balance, update_order_on_fill, update_position,
+    record_fill_fee, update_mock_balance, update_order_on_fill, update_position,
 };
 use crate::error::{Result, OrderRouterError};
 use crate::redis_ops::FillEventMessage;
@@ -16,6 +16,8 @@ use clob::Side;
 pub async fn process_fill_event(
     db: Arc<PgPool>,
     message: FillEventMessage,
+    copy_fee_enabled: bool,
+    copy_fee_cents_per_share: rust_decimal::Decimal,
 ) -> Result<()> {
     let fill = &message.fill;
     let client_order_id = fill.client_order_id;
@@ -41,7 +43,7 @@ pub async fn process_fill_event(
     )
     .ok_or_else(|| OrderRouterError::InvalidOrder("Invalid fill_time_ms".to_string()))?;
 
-    insert_fill(
+    let inserted = insert_fill(
         &db,
         &fill.exchange_order_id,
         client_order_id,
@@ -51,8 +53,17 @@ pub async fn process_fill_event(
         fill.avg_price,
         fill.fee_paid,
         fill_time,
-    )
-    .await?;
+    ).await?;
+
+    // Fill stream can redeliver. If this fill already exists, skip all side effects.
+    if !inserted {
+        tracing::debug!(
+            client_order_id = %client_order_id,
+            exchange_order_id = %fill.exchange_order_id,
+            "Duplicate fill event ignored"
+        );
+        return Ok(());
+    }
 
     // 3. Update order status (FILLED or PARTIALLY_FILLED)
     let is_fully_filled = update_order_on_fill(&db, client_order_id, fill.filled_size).await?;
@@ -79,6 +90,33 @@ pub async fn process_fill_event(
     };
 
     update_position(&db, relationship_id, &fill.token_id, position_delta).await?;
+
+    if copy_fee_enabled && copy_fee_cents_per_share > rust_decimal::Decimal::ZERO {
+        let is_mock = is_mock_wallet_by_relationship(&db, relationship_id).await.unwrap_or(false);
+        if !is_mock {
+            let fee_per_share_usdc = copy_fee_cents_per_share / rust_decimal::Decimal::from(100);
+            let fee_usdc = fill.filled_size * fee_per_share_usdc;
+            let fee_inserted = record_fill_fee(
+                &db,
+                relationship_id,
+                client_order_id,
+                &fill.exchange_order_id,
+                fill_time,
+                fill.filled_size,
+                fill.side,
+                fee_per_share_usdc,
+                fee_usdc,
+            ).await?;
+            if fee_inserted {
+                tracing::info!(
+                    relationship_id = %relationship_id,
+                    client_order_id = %client_order_id,
+                    fee_usdc = %fee_usdc,
+                    "Recorded copy fee from fill"
+                );
+            }
+        }
+    }
 
     // 5. If mock account and mock trading enabled, update mock USDC balance
     let mock_trading_enabled = std::env::var("MOCK_TRADING_ENABLED")

@@ -4,7 +4,7 @@
 //! and processes fill events.
 
 use clob::{ClobError, HttpClobClient};
-use order_router::{config::Config, fill_poller, fill_processor, order_processor, partial_fill_retry, redis_ops};
+use order_router::{config::Config, fee_settlement, fill_poller, fill_processor, order_processor, partial_fill_retry, redis_ops};
 use order_router::error::OrderRouterError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::str::FromStr;
@@ -174,7 +174,12 @@ async fn run_fill_event_consumer(
         };
 
         for message in messages {
-            match fill_processor::process_fill_event(db.clone(), message.clone()).await {
+            match fill_processor::process_fill_event(
+                db.clone(),
+                message.clone(),
+                config.copy_fee_enabled,
+                config.copy_fee_cents_per_share,
+            ).await {
                 Ok(()) => {
                     // ACK message
                     if let Err(e) = redis_ops::ack_message(
@@ -240,6 +245,8 @@ async fn main() -> anyhow::Result<()> {
         consumer_name = %config.consumer_name,
         read_block_ms = config.read_block_ms,
         clob_rest_url = %config.clob_rest_url,
+        copy_fee_enabled = config.copy_fee_enabled,
+        copy_fee_cents_per_share = %config.copy_fee_cents_per_share,
         "Configuration loaded"
     );
 
@@ -325,6 +332,7 @@ async fn main() -> anyhow::Result<()> {
     let shutdown_rx2 = shutdown_tx.subscribe();
     let shutdown_rx3 = shutdown_tx.subscribe();
     let shutdown_rx4 = shutdown_tx.subscribe();
+    let shutdown_rx5 = shutdown_tx.subscribe();
 
     // Spawn signal handler
     let shutdown_tx_clone = shutdown_tx.clone();
@@ -381,10 +389,15 @@ async fn main() -> anyhow::Result<()> {
     let poller_handle = tokio::spawn(async move {
         fill_poller::run(db_clone4, redis_conn_for_poller, shutdown_rx4).await
     });
+    let db_clone5 = db_pool.clone();
+    let config_clone3 = config.clone();
+    let fee_settlement_handle = tokio::spawn(async move {
+        fee_settlement::run_loop(db_clone5, config_clone3, shutdown_rx5).await
+    });
 
     // Wait for all tasks
-    let (result1, result2, result3, result4) =
-        tokio::join!(order_intent_handle, fill_event_handle, retry_handle, poller_handle);
+    let (result1, result2, result3, result4, result5) =
+        tokio::join!(order_intent_handle, fill_event_handle, retry_handle, poller_handle, fee_settlement_handle);
 
     // Treat any poller error as non-fatal for the main event loop — better to
     // keep consuming intents than die because the Data API had a bad minute.
@@ -392,6 +405,11 @@ async fn main() -> anyhow::Result<()> {
         tracing::error!(error = ?e, "Fill poller task ended unexpectedly");
     } else if let Ok(Err(e)) = &result4 {
         tracing::error!(error = %e, "Fill poller returned error");
+    }
+    if let Err(e) = &result5 {
+        tracing::error!(error = ?e, "Fee settlement task ended unexpectedly");
+    } else if let Ok(Err(e)) = &result5 {
+        tracing::error!(error = %e, "Fee settlement returned error");
     }
 
     match (result1, result2, result3) {

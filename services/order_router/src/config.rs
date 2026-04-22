@@ -1,6 +1,8 @@
 //! Configuration for the Order Router service.
 
 use std::env;
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
 
 use crate::error::{Result, OrderRouterError};
 
@@ -12,6 +14,10 @@ pub const DEFAULT_CLOB_REST_URL: &str = "https://clob.polymarket.com";
 
 /// Default Magic signer service URL.
 pub const DEFAULT_MAGIC_SIGNER_SERVICE_URL: &str = "http://localhost:3001";
+pub const DEFAULT_COPY_FEE_ENABLED: bool = false;
+pub const DEFAULT_COPY_FEE_CENTS_PER_SHARE: Decimal = dec!(0);
+pub const DEFAULT_FEE_SETTLEMENT_THRESHOLD_USDC: Decimal = dec!(1);
+pub const DEFAULT_FEE_SETTLEMENT_INTERVAL_SECS: u64 = 15;
 
 /// Configuration for the Order Router service.
 #[derive(Debug, Clone)]
@@ -42,6 +48,17 @@ pub struct Config {
 
     /// Magic signer service URL for signing EIP-712 orders.
     pub magic_signer_service_url: String,
+
+    /// Enable/disable copy fee accounting and settlement.
+    pub copy_fee_enabled: bool,
+    /// Fee in cents per share.
+    pub copy_fee_cents_per_share: Decimal,
+    /// Settlement threshold for accrued fees.
+    pub fee_settlement_threshold_usdc: Decimal,
+    /// Settlement loop interval in seconds.
+    pub fee_settlement_interval_secs: u64,
+    /// Treasury address that receives fee settlements.
+    pub fee_treasury_address: Option<String>,
 }
 
 impl Config {
@@ -89,6 +106,24 @@ impl Config {
         let magic_signer_service_url = env::var("MAGIC_SIGNER_SERVICE_URL")
             .unwrap_or_else(|_| DEFAULT_MAGIC_SIGNER_SERVICE_URL.to_string());
 
+        let copy_fee_enabled = env::var("COPY_FEE_ENABLED")
+            .ok()
+            .map(|v| matches!(v.to_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(DEFAULT_COPY_FEE_ENABLED);
+        let copy_fee_cents_per_share = env::var("COPY_FEE_CENTS_PER_SHARE")
+            .ok()
+            .and_then(|s| s.parse::<Decimal>().ok())
+            .unwrap_or(DEFAULT_COPY_FEE_CENTS_PER_SHARE);
+        let fee_settlement_threshold_usdc = env::var("FEE_SETTLEMENT_THRESHOLD_USDC")
+            .ok()
+            .and_then(|s| s.parse::<Decimal>().ok())
+            .unwrap_or(DEFAULT_FEE_SETTLEMENT_THRESHOLD_USDC);
+        let fee_settlement_interval_secs = env::var("FEE_SETTLEMENT_INTERVAL_SECS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(DEFAULT_FEE_SETTLEMENT_INTERVAL_SECS);
+        let fee_treasury_address = env::var("FEE_TREASURY_ADDRESS").ok().map(|s| s.trim().to_string());
+
         Ok(Self {
             database_url,
             redis_url,
@@ -99,6 +134,11 @@ impl Config {
             poly_api_secret,
             poly_api_passphrase,
             magic_signer_service_url,
+            copy_fee_enabled,
+            copy_fee_cents_per_share,
+            fee_settlement_threshold_usdc,
+            fee_settlement_interval_secs,
+            fee_treasury_address,
         })
     }
 }

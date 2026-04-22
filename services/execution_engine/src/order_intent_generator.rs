@@ -55,6 +55,7 @@ pub fn generate_order_intent(
     max_slippage_bps: u32,
     book_stale_ms: u64,
     max_price_deviation_from_mid: f64,
+    copy_fee_cents_per_share: Decimal,
 ) -> Result<OrderIntentV1> {
     // Check book age. Allow up to CLOCK_SKEW_TOLERANCE_MS of "future" timestamp to
     // tolerate small clock drift between clob_ws and execution_engine containers (NTP sync
@@ -141,10 +142,20 @@ pub fn generate_order_intent(
         }
     };
 
+    // Optional fee skew to "bake in" copy fee at execution-price level.
+    let limit_price_with_fee = if copy_fee_cents_per_share > Decimal::ZERO {
+        match side {
+            OrderSide::Buy => limit_price_with_slippage + (copy_fee_cents_per_share / dec!(100)),
+            OrderSide::Sell => (limit_price_with_slippage - (copy_fee_cents_per_share / dec!(100))).max(dec!(0.01)),
+        }
+    } else {
+        limit_price_with_slippage
+    };
+
     // Round to the CLOB tick grid. Polymarket rejects orders whose price isn't
     // a multiple of the market tick size (typically 0.01). Round in the side's
     // favor so the order stays marketable after the snap.
-    let limit_price_ticked = round_to_tick(limit_price_with_slippage, DEFAULT_TICK_SIZE, side);
+    let limit_price_ticked = round_to_tick(limit_price_with_fee, DEFAULT_TICK_SIZE, side);
 
     // Skip orders whose limit price is far from book mid. These are caused by
     // stale book data or markets that have moved since the leader traded. They
@@ -218,6 +229,7 @@ mod tests {
             75, // 0.75% slippage
             1200,
             0.20,
+            Decimal::ZERO,
         )
         .unwrap();
 
@@ -242,6 +254,7 @@ mod tests {
             75,
             1200,
             0.20,
+            Decimal::ZERO,
         )
         .unwrap();
 
@@ -266,6 +279,7 @@ mod tests {
             75,
             1200, // Stale threshold is 1.2 seconds
             0.20,
+            Decimal::ZERO,
         );
 
         assert!(result.is_err());
@@ -290,6 +304,7 @@ mod tests {
             75,
             1200,
             0.20,
+            Decimal::ZERO,
         );
 
         assert!(result.is_err());
@@ -328,6 +343,7 @@ mod tests {
             75,
             1200,
             0.20,
+            Decimal::ZERO,
         )
         .unwrap();
 
@@ -351,6 +367,7 @@ mod tests {
             75,
             1200,
             0.20,
+            Decimal::ZERO,
         );
 
         assert!(result.is_err());
@@ -371,6 +388,7 @@ mod tests {
             75,
             1200,
             0.20,
+            Decimal::ZERO,
         );
 
         assert!(result.is_err());
@@ -391,6 +409,7 @@ mod tests {
             100, // 1% slippage
             1200,
             0.20,
+            Decimal::ZERO,
         )
         .unwrap();
 
@@ -413,6 +432,7 @@ mod tests {
         let result = generate_order_intent(
             Uuid::new_v4(), Uuid::new_v4(),
             "m".into(), "t".into(), dec!(10), &book, 75, 1200, 0.20,
+            Decimal::ZERO,
         );
         assert!(matches!(result, Err(ExecutionEngineError::PriceDeviationTooLarge(_))));
     }
@@ -426,6 +446,7 @@ mod tests {
         let result = generate_order_intent(
             Uuid::new_v4(), Uuid::new_v4(),
             "m".into(), "t".into(), dec!(10), &book, 75, 1200, 0.20,
+            Decimal::ZERO,
         );
         assert!(result.is_ok());
     }
@@ -444,8 +465,49 @@ mod tests {
         let result = generate_order_intent(
             Uuid::new_v4(), Uuid::new_v4(),
             "m".into(), "t".into(), dec!(10), &book, 75, 1200, 0.0,
+            Decimal::ZERO,
         );
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_copy_fee_skews_buy_limit_up() {
+        let now_ms = Utc::now().timestamp_millis();
+        let book = make_book(Some(dec!(0.50)), Some(dec!(0.50)), now_ms - 100);
+        let intent = generate_order_intent(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            "m".into(),
+            "t".into(),
+            dec!(10),
+            &book,
+            0,
+            1200,
+            0.20,
+            dec!(1), // +$0.01/share
+        )
+        .unwrap();
+        assert_eq!(intent.limit_price, dec!(0.51));
+    }
+
+    #[test]
+    fn test_copy_fee_skews_sell_limit_down() {
+        let now_ms = Utc::now().timestamp_millis();
+        let book = make_book(Some(dec!(0.50)), Some(dec!(0.50)), now_ms - 100);
+        let intent = generate_order_intent(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            "m".into(),
+            "t".into(),
+            dec!(-10),
+            &book,
+            0,
+            1200,
+            0.20,
+            dec!(1), // -$0.01/share
+        )
+        .unwrap();
+        assert_eq!(intent.limit_price, dec!(0.49));
     }
 }
 

@@ -391,13 +391,13 @@ pub async fn insert_fill(
     avg_price: Decimal,
     fee_paid: Decimal,
     fill_time: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<bool> {
     let side_str = match side {
         Side::Buy => "BUY",
         Side::Sell => "SELL",
     };
 
-    sqlx::query(
+    let rows = sqlx::query(
         r#"
         INSERT INTO fills (
             exchange_order_id,
@@ -422,8 +422,181 @@ pub async fn insert_fill(
     .bind(fee_paid)
     .bind(fill_time)
     .execute(pool)
+    .await?
+    .rows_affected();
+
+    Ok(rows > 0)
+}
+
+/// Record a fill-derived fee and update running balance.
+/// Returns true when a new ledger row was inserted, false for duplicates.
+pub async fn record_fill_fee(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    client_order_id: Uuid,
+    exchange_order_id: &str,
+    fill_time: DateTime<Utc>,
+    filled_size: Decimal,
+    side: Side,
+    fee_per_share_usdc: Decimal,
+    fee_usdc: Decimal,
+) -> Result<bool> {
+    let side_str = match side {
+        Side::Buy => "BUY",
+        Side::Sell => "SELL",
+    };
+
+    let mut tx = pool.begin().await?;
+    let inserted = sqlx::query(
+        r#"
+        INSERT INTO fee_ledger_entries (
+            relationship_id,
+            client_order_id,
+            exchange_order_id,
+            fill_time,
+            filled_size,
+            side,
+            fee_per_share_usdc,
+            fee_usdc
+        )
+        VALUES ($1, $2, $3, $4, $5, $6::side_type, $7, $8)
+        ON CONFLICT (exchange_order_id, fill_time, filled_size) DO NOTHING
+        "#,
+    )
+    .bind(relationship_id)
+    .bind(client_order_id)
+    .bind(exchange_order_id)
+    .bind(fill_time)
+    .bind(filled_size)
+    .bind(side_str)
+    .bind(fee_per_share_usdc)
+    .bind(fee_usdc)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected() > 0;
+
+    if inserted {
+        sqlx::query(
+            r#"
+            INSERT INTO fee_balances (relationship_id, accrued_usdc, collected_usdc)
+            VALUES ($1, $2, 0)
+            ON CONFLICT (relationship_id)
+            DO UPDATE SET
+                accrued_usdc = fee_balances.accrued_usdc + EXCLUDED.accrued_usdc,
+                updated_at = NOW()
+            "#,
+        )
+        .bind(relationship_id)
+        .bind(fee_usdc)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(inserted)
+}
+
+#[derive(Debug, Clone)]
+pub struct FeeSettlementCandidate {
+    pub relationship_id: Uuid,
+    pub session_key_id: Uuid,
+    pub session_key_address: String,
+    pub private_key_encrypted: String,
+    pub unsettled_usdc: Decimal,
+}
+
+pub async fn get_fee_settlement_candidates(
+    pool: &PgPool,
+    threshold_usdc: Decimal,
+) -> Result<Vec<FeeSettlementCandidate>> {
+    let rows = sqlx::query(
+        r#"
+        SELECT
+            fb.relationship_id,
+            cr.session_key_id,
+            sk.public_key AS session_key_address,
+            sk.private_key_encrypted,
+            (fb.accrued_usdc - fb.collected_usdc) AS unsettled_usdc
+        FROM fee_balances fb
+        JOIN copy_relationships cr ON cr.id = fb.relationship_id
+        JOIN session_keys sk ON sk.id = cr.session_key_id
+        WHERE (fb.accrued_usdc - fb.collected_usdc) >= $1
+          AND sk.private_key_encrypted IS NOT NULL
+          AND cr.status = 'ACTIVE'
+        ORDER BY unsettled_usdc DESC
+        "#,
+    )
+    .bind(threshold_usdc)
+    .fetch_all(pool)
     .await?;
 
+    Ok(rows
+        .into_iter()
+        .map(|r| FeeSettlementCandidate {
+            relationship_id: r.get("relationship_id"),
+            session_key_id: r.get("session_key_id"),
+            session_key_address: r.get("session_key_address"),
+            private_key_encrypted: r.get("private_key_encrypted"),
+            unsettled_usdc: r.get("unsettled_usdc"),
+        })
+        .collect())
+}
+
+pub async fn record_fee_settlement_success(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    amount_usdc: Decimal,
+    tx_hash: &str,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+
+    sqlx::query(
+        r#"
+        INSERT INTO fee_settlements (relationship_id, amount_usdc, tx_hash, status)
+        VALUES ($1, $2, $3, 'CONFIRMED')
+        "#,
+    )
+    .bind(relationship_id)
+    .bind(amount_usdc)
+    .bind(tx_hash)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        r#"
+        UPDATE fee_balances
+        SET collected_usdc = collected_usdc + $2,
+            updated_at = NOW(),
+            last_settled_at = NOW()
+        WHERE relationship_id = $1
+        "#,
+    )
+    .bind(relationship_id)
+    .bind(amount_usdc)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn record_fee_settlement_failure(
+    pool: &PgPool,
+    relationship_id: Uuid,
+    amount_usdc: Decimal,
+    error: &str,
+) -> Result<()> {
+    sqlx::query(
+        r#"
+        INSERT INTO fee_settlements (relationship_id, amount_usdc, status, error)
+        VALUES ($1, $2, 'FAILED_RETRYABLE', $3)
+        "#,
+    )
+    .bind(relationship_id)
+    .bind(amount_usdc)
+    .bind(error)
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
