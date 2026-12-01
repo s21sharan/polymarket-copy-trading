@@ -22,8 +22,10 @@ export default function StartPage() {
       return;
     }
 
-    // If no wallet address yet, wait
+    // If no wallet address yet, wait — and drop the "Restoring session" banner,
+    // since restoration finished without finding a logged-in user.
     if (!safeAddress || !eoaAddress) {
+      setStatusMessage((m) => (m?.startsWith("Restoring session") ? null : m));
       return;
     }
 
