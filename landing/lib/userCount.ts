@@ -15,12 +15,12 @@ function client() {
   return sql;
 }
 
-export type UserCount = { count: number; live: boolean };
+export type UserCount = { count: number; live: boolean; reason?: "no_database_url" | "query_failed" };
 
 /** Users before launch (USER_COUNT_BASE) plus every account created since USER_COUNT_SINCE. */
 export async function getUserCount(): Promise<UserCount> {
   const db = client();
-  if (!db) return { count: BASE, live: false };
+  if (!db) return { count: BASE, live: false, reason: "no_database_url" };
   try {
     const [row] = await db<{ n: number }[]>`
       SELECT count(*)::int AS n FROM users WHERE created_at > ${SINCE}::timestamptz
@@ -28,6 +28,6 @@ export async function getUserCount(): Promise<UserCount> {
     return { count: BASE + (row?.n ?? 0), live: true };
   } catch (err) {
     console.error("user count query failed", err);
-    return { count: BASE, live: false };
+    return { count: BASE, live: false, reason: "query_failed" };
   }
 }
