@@ -7,6 +7,7 @@ import Sparkline from "@/components/polyvest/Sparkline";
 import BigChart from "@/components/polyvest/BigChart";
 import Avatar from "@/components/polyvest/Avatar";
 import LiveDot from "@/components/polyvest/LiveDot";
+import { useUserCount } from "@/hooks/useUserCount";
 
 /* ─── Ticker ─── */
 function Ticker({
@@ -312,6 +313,7 @@ function VaultSVG() {
 /* ─── Page ─── */
 export default function LandingPage() {
   const router = useRouter();
+  const userCount = useUserCount();
 
   return (
     <div style={{ background: "#0A0A0A", color: "var(--text)", minHeight: "100vh" }}>
@@ -329,7 +331,7 @@ export default function LandingPage() {
               marginBottom: 28,
             }}
           >
-            <LiveDot label="LIVE · 1,284 COPIERS ONLINE" />
+            <LiveDot label={`LIVE · ${userCount.toLocaleString("en-US")} TRADERS SIGNED UP`} />
           </div>
 
           <h1

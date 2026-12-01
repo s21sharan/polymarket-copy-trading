@@ -15,9 +15,13 @@ function client() {
   return sql;
 }
 
-export type UserCount = { count: number; live: boolean; reason?: "no_database_url" | "query_failed" };
+export type UserCount = {
+  count: number;
+  live: boolean;
+  reason?: "no_database_url" | "query_failed";
+};
 
-/** Users before launch (USER_COUNT_BASE) plus every account created since USER_COUNT_SINCE. */
+/** Users at launch (USER_COUNT_BASE) plus every account created since USER_COUNT_SINCE. Server-only. */
 export async function getUserCount(): Promise<UserCount> {
   const db = client();
   if (!db) return { count: BASE, live: false, reason: "no_database_url" };

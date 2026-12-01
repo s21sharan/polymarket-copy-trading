@@ -4,8 +4,7 @@ Polyvest mirrors the positions of top Polymarket traders ("leaders") into follow
 
 The backend is a pipeline of Rust services connected by Redis Streams. The web app is built with Next.js.
 
-- **Landing page with live signup counter:** [`landing/`](landing) (deployed on Vercel)
-- **Web app:** [`frontend/`](frontend)
+- **Web app (landing page, sign-in, dashboard):** [`frontend/`](frontend), deployed on Vercel
 - **Backend services:** [`services/`](services) and [`crates/`](crates)
 - **Smart contracts:** [`contracts/`](contracts)
 
@@ -28,7 +27,7 @@ The backend is a pipeline of Rust services connected by Redis Streams. The web a
 13. [Running with Docker](#running-with-docker)
 14. [Mock trading stack](#mock-trading-stack)
 15. [Frontend](#frontend)
-16. [Landing page](#landing-page)
+16. [Deploying the frontend to Vercel](#deploying-the-frontend-to-vercel)
 17. [Testing](#testing)
 18. [Troubleshooting](#troubleshooting)
 
@@ -57,8 +56,7 @@ The backend is a pipeline of Rust services connected by Redis Streams. The web a
 | Exchange | Polymarket CLOB REST + WebSocket, Data API, Gamma API |
 | Enrichment | PolyVision scoring API |
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4, TanStack Query, Magic SDK, Safe Protocol Kit, MoonPay on-ramp |
-| Landing page | Next.js 15 on Vercel, `postgres` driver |
-| Infra | Docker / Docker Compose (real and mock stacks) |
+| Infra | Docker / Docker Compose (real and mock stacks), Vercel (frontend) |
 
 ## Architecture
 
@@ -257,7 +255,6 @@ Contract sources and deployment scripts are in [`contracts/`](contracts) (see [`
 ├── schemas/           Redis stream message schemas
 ├── contracts/         Solidity SessionKeyModule + Hardhat deploy scripts
 ├── frontend/          Next.js web app
-├── landing/           Next.js landing page with live signup counter (Vercel)
 ├── docs/              Debugging notes and design docs
 ├── docker-compose.yml        Real trading stack
 ├── docker-compose.mock.yml   Mock trading stack
@@ -331,7 +328,7 @@ All routes are served by `services/api` (port 3001 by default).
 
 - Rust 1.92+ (`rustup update`)
 - Docker and Docker Compose v2
-- Node.js 20+ (frontend, landing page, contracts)
+- Node.js 20+ (frontend, contracts)
 - A Supabase project (Postgres)
 - A Polygon RPC endpoint (Alchemy, Infura or QuickNode)
 - For live trading: Polymarket Builder API credentials, a Magic app, and optionally PolyVision and MoonPay keys
@@ -492,26 +489,23 @@ Next.js app in [`frontend/`](frontend):
 
 `frontend/lib/api.ts` and `frontend/styles/globals.css` are imported by many components. Add to them; don't rewrite them.
 
-## Landing page
+## Deploying the frontend to Vercel
 
-[`landing/`](landing) is a small standalone Next.js site with a live signup counter.
+The Next.js app in `frontend/` deploys to Vercel. The Rust services and Redis need a host that runs long-lived Docker containers (Railway, Fly.io, a VPS), so they are not on Vercel.
 
-**How the counter works:** it shows `USER_COUNT_BASE` (1,523, the user count at launch) plus the number of rows in `users` with `created_at` after `USER_COUNT_SINCE`. Each new account adds one. `GET /api/users` returns `{ count, live }`. The page polls it every 20s and animates changes. Without `DATABASE_URL`, the page shows the base number.
+1. Import the GitHub repo in Vercel and set **Root Directory** to `frontend`. Or from the CLI: `cd frontend && npx vercel --prod`.
+2. Add the environment variables from [Frontend](#frontend-frontendenvlocal), with `NEXT_PUBLIC_API_URL` pointing at the hosted `api` service.
+3. Add `DATABASE_URL` (Supabase **session pooler**, port 5432) for the signup counter.
 
-```bash
-cd landing
-cp .env.example .env.local   # set DATABASE_URL
-npm install
-npm run dev                   # http://localhost:3000
-```
+The build runs `next build --webpack` because `next.config.mjs` has a custom webpack config. Type checking is currently skipped in production builds (`typescript.ignoreBuildErrors`) because of existing type errors; run `npx tsc --noEmit` in `frontend/` to see them.
 
-**Deploy to Vercel:**
+### Signup counter
 
-1. Import the GitHub repo in Vercel and set **Root Directory** to `landing`.
-2. Add environment variables: `DATABASE_URL` (session pooler, port 5432), `USER_COUNT_BASE`, `USER_COUNT_SINCE`, and optionally `NEXT_PUBLIC_APP_URL` and `NEXT_PUBLIC_GITHUB_URL`.
-3. Deploy. Or from the CLI: `cd landing && npx vercel --prod`.
+The hero badge on the landing page ("LIVE · N TRADERS SIGNED UP") shows `USER_COUNT_BASE` (1,523, the user count at launch) plus the rows in `users` created after `USER_COUNT_SINCE` (default `2026-11-30T00:00:00Z`). Each new account adds one.
 
-`DATABASE_URL` is only read on the server. For least privilege, give the landing page a Postgres role that can only `SELECT` from `users`.
+- `frontend/app/api/user-count/route.ts` returns `{ count, live, reason? }`. `reason` is `no_database_url` or `query_failed` when the database can't be read.
+- `frontend/hooks/useUserCount.ts` polls it every 20 seconds.
+- `DATABASE_URL` is only read on the server. Supabase's direct host (`db.<ref>.supabase.co`) is IPv6-only and unreachable from Vercel, so use the pooler string. For least privilege, use a Postgres role that can only `SELECT` from `users`.
 
 ## Testing
 

@@ -1,14 +1,14 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useState, Suspense } from "react";
 
 function shortenAddress(addr: string): string {
   if (addr.length < 12) return addr;
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 }
 
-export default function DepositPage() {
+function DepositPageContent() {
   const searchParams = useSearchParams();
   const address = searchParams.get("address");
   const [loading, setLoading] = useState(false);
@@ -91,5 +91,13 @@ export default function DepositPage() {
         </p>
       </div>
     </main>
+  );
+}
+
+export default function DepositPage() {
+  return (
+    <Suspense fallback={null}>
+      <DepositPageContent />
+    </Suspense>
   );
 }
